@@ -54,6 +54,9 @@ MANUFACTURERS = {
 KIND_IBEACON = "ibeacon"
 KIND_ADDRESS = "address"
 KIND_PRIVATE = "private"
+# a device with a changing address but always the same manufacturer data,
+# tracked by BLE Radar itself (see pattern.py)
+KIND_PATTERN = "pattern"
 
 
 
@@ -88,14 +91,24 @@ def is_private_address(address: str) -> bool:
         return False
 
 
-def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
+def pattern_id(manufacturer_id: int, data: bytes) -> str:
+    return f"{manufacturer_id:04x}:{data.hex()}"
+
+
+def classify(
+    adverts: list[Advert], tracked: set[str], tracked_patterns: set[str] | None = None
+) -> dict[str, Any]:
     """Nearby devices that can be tracked, closest first.
 
-    Devices with a private address are only counted: their MAC changes
-    within minutes, an IRK is needed to follow them.
+    Devices with a private address change MAC within minutes: they need an
+    IRK, unless they always send the same manufacturer data. Such data seen
+    with two or more addresses (or with a device name) is offered as a
+    "pattern"; the other private devices are only counted.
     """
     found: dict[str, dict[str, Any]] = {}
     private = 0
+    # manufacturer data of private addresses: addresses, best advert
+    patterns: dict[tuple[int, bytes], tuple[set[str], Advert]] = {}
     for advert in adverts:
         if advert.age > NEARBY_SECONDS:
             continue
@@ -115,6 +128,14 @@ def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
             }
         elif is_private_address(address):
             private += 1
+            for manufacturer_id, data in advert.manufacturer_data.items():
+                if manufacturer_id == APPLE or not data:
+                    continue  # Apple's data changes with the address
+                addresses, best = patterns.get((manufacturer_id, data), (set(), advert))
+                addresses.add(address)
+                if advert.rssi > best.rssi or (advert.name and not best.name):
+                    best = advert
+                patterns[(manufacturer_id, data)] = (addresses, best)
             continue
         else:
             key = address
@@ -127,11 +148,29 @@ def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
         item.update(rssi=advert.rssi, age=round(advert.age), tracked=key in tracked)
         if key not in found or advert.rssi > found[key]["rssi"]:
             found[key] = item
+    for (manufacturer_id, data), (addresses, best) in patterns.items():
+        if len(addresses) < 2 and not best.name:
+            continue
+        key = pattern_id(manufacturer_id, data)
+        manufacturer = MANUFACTURERS.get(manufacturer_id, f"0x{manufacturer_id:04X}")
+        found[key] = {
+            "kind": KIND_PATTERN,
+            "id": key,
+            "manufacturer_id": manufacturer_id,
+            "data": data.hex(),
+            "name": best.name or manufacturer,
+            "detail": f"{manufacturer} · {data.hex().upper()}",
+            "addresses": len(addresses),
+            "rssi": best.rssi,
+            "age": round(best.age),
+            "tracked": key in (tracked_patterns or set()),
+        }
+        private -= len(addresses)
     devices = sorted(
         found.values(),
         key=lambda d: (d["tracked"], d["kind"] != KIND_IBEACON, -d["rssi"]),
     )
-    return {"devices": devices, "private": private}
+    return {"devices": devices, "private": max(0, private)}
 
 
 # ---------------------------------------------------------------------------
@@ -179,8 +218,22 @@ def nearby(hass: HomeAssistant) -> dict[str, Any]:
         )
         for info in _service_infos(hass)
     ]
-    result.update(classify(adverts, bermuda_tracked(hass)))
+    result.update(classify(adverts, bermuda_tracked(hass), ble_radar_patterns(hass)))
     return result
+
+
+def ble_radar_patterns(hass: HomeAssistant) -> set[str]:
+    """Manufacturer data already tracked by BLE Radar."""
+    found: set[str] = set()
+    for entry in hass.config_entries.async_entries("ble_fingerprint"):
+        for tracker in entry.options.get("trackers") or []:
+            pattern = tracker.get("pattern") if isinstance(tracker, dict) else None
+            if pattern:
+                try:
+                    found.add(pattern_id(int(pattern["manufacturer_id"]), bytes.fromhex(pattern["data"])))
+                except (KeyError, TypeError, ValueError):
+                    continue
+    return found
 
 
 def _service_infos(hass: HomeAssistant) -> list[Any]:

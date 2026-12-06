@@ -6,6 +6,10 @@ DOMAIN = "ble_fingerprint"
 CONF_NAME = "name"
 CONF_DEVICE = "device_id"
 CONF_SENSORS = "sensors"
+# manufacturer data of a device with a changing address: {manufacturer_id, data}
+CONF_PATTERN = "pattern"
+# keep showing the last known position when the device is no longer heard
+CONF_KEEP_LAST = "keep_last"
 
 # --- Dispositivi tracciati (nelle opzioni della config entry) ---
 CONF_TRACKERS = "trackers"

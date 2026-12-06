@@ -200,16 +200,24 @@ export function drawMap(svg, { hass, config, floorId, size, layers = {} }) {
       const attrs = tracker.state?.attributes || {};
       if (attrs.floor !== floorId || attrs.x == null || attrs.y == null) continue;
       const g = svgEl("g", { transform: `translate(${attrs.x},${attrs.y})` }, group);
-      svgEl("circle", { r: r * 1.6, fill: tracker.color, "fill-opacity": "0.2" }, g);
-      svgEl("circle", {
-        r: r * 0.9, fill: tracker.color, stroke: "#fff", "stroke-width": r / 4,
-      }, g);
+      if (attrs.stale) {
+        // last known position: hollow, dashed marker
+        svgEl("circle", {
+          r: r * 1.1, fill: "var(--card-background-color, #fff)", "fill-opacity": "0.7",
+          stroke: tracker.color, "stroke-width": r / 3, "stroke-dasharray": `${r / 2} ${r / 3}`,
+        }, g);
+      } else {
+        svgEl("circle", { r: r * 1.6, fill: tracker.color, "fill-opacity": "0.2" }, g);
+        svgEl("circle", {
+          r: r * 0.9, fill: tracker.color, stroke: "#fff", "stroke-width": r / 4,
+        }, g);
+      }
       const label = svgEl("text", {
         y: -r * 2, "text-anchor": "middle", "font-size": r * 1.4, "font-weight": "600",
         fill: tracker.color, "paint-order": "stroke",
         stroke: "var(--card-background-color, #fff)", "stroke-width": r / 2.5,
       }, g);
-      label.textContent = tracker.name;
+      label.textContent = attrs.stale ? `${tracker.name} (?)` : tracker.name;
       svgEl("title", {}, g).textContent =
         t("tracker.title", { name: tracker.name, state: tracker.state.state, confidence: attrs.confidence ?? "-" });
     }

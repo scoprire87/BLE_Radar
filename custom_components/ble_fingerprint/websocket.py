@@ -18,7 +18,9 @@ from homeassistant.helpers import (
 
 from .const import (
     CONF_DEVICE,
+    CONF_KEEP_LAST,
     CONF_NAME,
+    CONF_PATTERN,
     CONF_SENSORS,
     CONF_TRACKERS,
     DOMAIN,
@@ -43,6 +45,14 @@ _POINT = vol.All(
     lambda p: [round(p[0], 1), round(p[1], 1)],
 )
 _NAME = vol.All(cv.string, vol.Strip, vol.Length(min=1, max=60))
+_PATTERN = vol.Schema(
+    {
+        vol.Required("manufacturer_id"): vol.All(vol.Coerce(int), vol.Range(min=0, max=0xFFFF)),
+        vol.Required("data"): vol.All(
+            cv.string, vol.Lower, vol.Match(r"^(?:[0-9a-f]{2}){1,31}$")
+        ),
+    }
+)
 
 
 @callback
@@ -85,6 +95,8 @@ def _trackers_info(hass: HomeAssistant) -> list[dict[str, Any]]:
                     "name": tracker.get(CONF_NAME),
                     "device_id": tracker.get(CONF_DEVICE),
                     "sensors": tracker.get(CONF_SENSORS) or [],
+                    "pattern": tracker.get(CONF_PATTERN),
+                    "keep_last": bool(tracker.get(CONF_KEEP_LAST)),
                     "entity_id": sensor.entity_id if sensor else None,
                     "proxy_sensors": sensor.proxy_sensors if sensor else [],
                     "own_points": sensor.own_points if sensor else 0,
@@ -437,6 +449,8 @@ def ws_get_devices(
                     vol.Required("name"): _NAME,
                     vol.Optional("device_id"): vol.Any(None, str),
                     vol.Optional("sensors", default=[]): [cv.entity_id],
+                    vol.Optional("pattern"): vol.Any(None, _PATTERN),
+                    vol.Optional("keep_last", default=False): bool,
                 }
             )
         ],
@@ -468,9 +482,13 @@ def ws_save_trackers(
             CONF_DEVICE: item.get("device_id"),
             CONF_SENSORS: item.get("sensors") or [],
         }
+        if item.get("pattern"):
+            tracker[CONF_PATTERN] = item["pattern"]
+        if item.get("keep_last"):
+            tracker[CONF_KEEP_LAST] = True
         if old.get(TRACKER_UNIQUE_ID):
             tracker[TRACKER_UNIQUE_ID] = old[TRACKER_UNIQUE_ID]
-        if not tracker[CONF_DEVICE] and not tracker[CONF_SENSORS]:
+        if not tracker[CONF_DEVICE] and not tracker[CONF_SENSORS] and not tracker.get(CONF_PATTERN):
             connection.send_error(
                 msg["id"], "invalid_format", f"{item['name']}: choose a device"
             )

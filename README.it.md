@@ -72,6 +72,14 @@ Bermuda:
     telefono (custodia aperta, appena estratti): mentre suonano usano il Bluetooth
     classico, che i proxy non sentono. Prova la ricerca con gli auricolari in uso
     per verificare i tuoi.
+- **Dati del produttore**: alcuni dispositivi cambiano indirizzo ogni pochi minuti ma
+  inviano sempre gli stessi dati del produttore (ad esempio cuffie con Google Fast
+  Pair). Quando la ricerca trova gli stessi dati con due o più indirizzi li elenca:
+  **Traccia con BLE Radar** segue il dispositivo senza Bermuda. BLE Radar ascolta
+  direttamente i proxy Bluetooth, trasforma il segnale di ognuno in una distanza con
+  le impostazioni di Bermuda (potenza di riferimento, attenuazione, correzioni RSSI)
+  e chiama i proxy come i sensori di Bermuda, così la mappa calibrata vale così com'è.
+  Questi dispositivi si sentono solo mentre trasmettono (cuffie: fuori dalla custodia).
 - **Telefoni con indirizzo privato** (iPhone, Android senza il trasmettitore
   dell'app) cambiano MAC ogni pochi minuti e vengono solo contati. Incolla
   l'**IRK** del telefono: BLE Radar lo aggiunge a Private BLE Device, che Bermuda
@@ -185,6 +193,10 @@ La mappa è salvata in `.storage/ble_fingerprint_map`, le planimetrie nella cart
     non ha sensori di distanza), `no_distances` (nessun proxy lo sente), `no_map`
     (nessun punto registrato), `no_match` (troppo pochi proxy in comune con i punti
     registrati). La scheda Mappa lo mostra accanto al dispositivo;
+  - `stale`, `last_seen`: con **Ultima posizione nota** attiva per il dispositivo
+    (scheda Dispositivi), quando non si sente più il sensore mantiene l'ultima stanza e
+    le coordinate con `stale: true` (anche dopo un riavvio) e la mappa mostra un
+    segnaposto tratteggiato. Utile per sapere da dove iniziare a cercare le cuffie;
   - `own_points`: punti registrati con questo dispositivo; `distance_factor`:
     correzione applicata ai punti registrati con altri dispositivi;
   - `proxies`: proxy validi ora; `trilateration_proxies` e `trilateration_rms`:

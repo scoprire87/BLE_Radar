@@ -80,6 +80,14 @@ enable them.
     Earbuds are usually visible only while they are *not* connected to the phone
     (case open, or just taken out): while playing audio they use classic Bluetooth,
     which the proxies cannot hear. Search with the earbuds in use to check yours.
+- **Manufacturer data**: some devices change address every few minutes but always
+  send the same manufacturer data (for example earbuds with Google Fast Pair). When
+  the search finds the same data under two or more addresses, it lists it: **Track
+  with BLE Radar** follows the device without Bermuda. BLE Radar listens to the
+  Bluetooth proxies itself, turns the signal of each one into a distance with
+  Bermuda's settings (reference power, attenuation, RSSI offsets) and names the
+  proxies like Bermuda's sensors, so the calibrated map is used as it is. Such
+  devices are only heard while they transmit (earbuds: out of the case).
 - **Phones with a private address** (iPhone, Android without the app transmitter)
   change MAC every few minutes and are only counted. Paste the phone's **IRK**: BLE
   Radar adds it to Private BLE Device, which Bermuda tracks by itself. The IRK can't
@@ -175,6 +183,10 @@ show_rooms: true           # optional
     distance sensors), `no_distances` (no proxy hears it), `no_map` (no recorded
     point), `no_match` (too few proxies in common with the recorded points). The Map
     tab shows it next to the device;
+  - `stale`, `last_seen`: with **Last known position** turned on for the device (Devices
+    tab), when it is no longer heard the sensor keeps its last room and coordinates
+    with `stale: true` (also after a restart), and the map shows a dashed marker. Handy
+    to know where to start looking for lost earbuds;
   - `own_points`: points recorded with this device; `distance_factor`: correction
     applied to the points recorded with other devices;
   - `proxies`: proxies currently in range; `trilateration_proxies` and
