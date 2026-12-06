@@ -260,8 +260,31 @@ def device_factor(rooms: dict[str, dict[str, Any]], device: str | None) -> float
     return round(min(max(median, FACTOR_LIMITS[0]), FACTOR_LIMITS[1]), 3)
 
 
+def model_distances(data: dict[str, Any], device: str | None, model: Any) -> dict[str, float] | None:
+    """True distances of a point from its recorded signal and the fitted model.
+
+    The signal recorded by `device` if any, else by the reference device of
+    the point; proxies not in the model are left out (None: nothing usable).
+    """
+    recorded = data.get("rssi") or {}
+    if not recorded or model is None:
+        return None
+    source = device if device in recorded else data.get("device")
+    if source not in recorded:
+        source = next(iter(recorded))
+    result = {}
+    for proxy, rssi in recorded[source].items():
+        distance = model.distance(proxy, source, float(rssi))
+        if distance is not None:
+            result[proxy] = round(distance, 2)
+    return result or None
+
+
 def rooms_for_device(
-    rooms: dict[str, dict[str, Any]], device: str | None, factor: float
+    rooms: dict[str, dict[str, Any]],
+    device: str | None,
+    factor: float,
+    model: Any = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
     """The map as seen by `device` and the number of points it recorded itself."""
     view: dict[str, dict[str, Any]] = {}
@@ -271,6 +294,9 @@ def rooms_for_device(
             own = own_distances(data, device)
             if own is not None:
                 own_points += 1
+            if (calibrated := model_distances(data, device, model)) is not None:
+                distances = calibrated
+            elif own is not None:
                 distances = own
             else:
                 distances = {

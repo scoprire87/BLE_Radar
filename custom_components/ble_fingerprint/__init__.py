@@ -124,6 +124,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     map_store = MapStore(hass)
     await map_store.async_load()
+    # pylint: disable-next=import-outside-toplevel
+    from .signal_model import load_signal, update_signal
+
+    load_signal(hass, map_store)
+    # the automatic signal calibration follows points, proxies and scales
+    map_store.before_save = lambda: update_signal(hass, map_store)
     domain_data["map"] = map_store
     # sensori di posizione attivi, per id del dispositivo tracciato
     domain_data.setdefault("entities", {})
@@ -150,6 +156,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         y: float | None,
         floor: str | None = None,
         device: str | None = None,
+        rssi: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         existing = rooms.get(room, {}).get(vertex_id) or {}
         vertex: dict[str, Any] = {**existing, "coords": {"x": x, "y": y}}
@@ -166,6 +173,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             if not existing.get("distances") or existing.get("device") == device:
                 vertex["distances"] = distances
                 vertex["device"] = device
+            recorded = dict(existing.get("rssi") or {})
+            if rssi:
+                recorded[device] = rssi
+            else:
+                recorded.pop(device, None)
+            if recorded:
+                vertex["rssi"] = recorded
+            else:
+                vertex.pop("rssi", None)
         rooms.setdefault(room, {})[vertex_id] = vertex
         await _async_save_map()
         _LOGGER.info(
@@ -222,9 +238,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         duration: int = call.data[ATTR_DURATION]
 
         samples: list[dict[str, float]] = [tracker.current_distances]
+        rssi_samples: list[dict[str, float]] = [tracker.current_rssi]
         for _ in range(duration):
             await asyncio.sleep(1)
             samples.append(tracker.current_distances)
+            rssi_samples.append(tracker.current_rssi)
 
         # un proxy conta solo se visto in almeno metà dei campioni
         min_seen = math.ceil(len(samples) / 2)
@@ -242,6 +260,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             raise HomeAssistantError(
                 "No valid distance received: the point was not saved"
             )
+        # raw signal (engine only), for the automatic signal calibration
+        rssi_values: dict[str, list[float]] = {}
+        for sample in rssi_samples:
+            for proxy, value in sample.items():
+                rssi_values.setdefault(proxy, []).append(value)
+        rssi = {
+            proxy: round(median(seen), 1)
+            for proxy, seen in rssi_values.items()
+            if len(seen) >= min_seen
+        }
 
         room: str = call.data[ATTR_ROOM]
         vertex_id: str = call.data[ATTR_VERTEX_ID]
@@ -253,6 +281,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             call.data.get(ATTR_Y),
             call.data.get(ATTR_FLOOR),
             tracker.tracker_id,
+            rssi,
         )
 
         if call.return_response:

@@ -20,6 +20,7 @@ import copy
 import logging
 from pathlib import Path
 import secrets
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -47,6 +48,8 @@ class MapStore:
         self.data: dict[str, Any] = {}
         # i sensori ricalcolano piani, proxy e stanze quando la versione cambia
         self.version = 0
+        # called before every save (automatic signal calibration)
+        self.before_save: Callable[[], Any] | None = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
@@ -93,6 +96,8 @@ class MapStore:
         await self._store.async_save(self.data)
 
     async def async_save(self) -> None:
+        if self.before_save is not None:
+            self.before_save()
         await self._store.async_save(self.data)
         self.version += 1
         async_dispatcher_send(self.hass, SIGNAL_MAP_UPDATED)

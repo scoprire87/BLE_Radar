@@ -292,6 +292,8 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
             self._attr_extra_state_attributes["status"] = "no_sensors"
         # distanze valide attuali, per entity_id del sensore
         self._current_distances: dict[str, float] = {}
+        # raw RSSI by proxy (engine only), recorded with the points
+        self._current_rssi: dict[str, float] = {}
 
         # --- Filtro di stabilizzazione ---
         # Stanza candidata al cambio (in attesa di conferma)
@@ -304,6 +306,15 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
     def current_distances(self) -> dict[str, float]:
         """Distanze valide attuali per chiave proxy (copia)."""
         return normalize_distances(self._current_distances)
+
+    @property
+    def current_rssi(self) -> dict[str, float]:
+        """Raw RSSI by proxy, for devices followed by the engine."""
+        return dict(self._current_rssi)
+
+    @property
+    def uses_engine(self) -> bool:
+        return self._target is not None
 
     @property
     def own_points(self) -> int:
@@ -365,8 +376,11 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
         # the map seen by this device: its own measurements where it recorded
         # the point, elsewhere the reference ones corrected by its factor
         self._distance_factor = device_factor(rooms, self._tracker_id)
+        # with the automatic calibration, points with a recorded signal give
+        # true distances, the same for every device followed by the engine
+        model = get_hub(self.hass).signal if self._target is not None else None
         self._rooms_view, self._own_points = rooms_for_device(
-            rooms, self._tracker_id, self._distance_factor
+            rooms, self._tracker_id, self._distance_factor, model
         )
         self._room_floors = room_floors(rooms)
         # una stanza disegnata appartiene al piano su cui è disegnata
@@ -443,7 +457,9 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
 
         if self._target is not None:
             self.async_on_remove(
-                get_hub(self.hass).async_add(self._target, self._async_engine_distances)
+                get_hub(self.hass).async_add(
+                    self._target, self._async_engine_distances, self._tracker_id
+                )
             )
 
         self.async_on_remove(self._async_cleanup)
@@ -486,8 +502,11 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
             self._cancel_unknown_timer = None
 
     @callback
-    def _async_engine_distances(self, distances: dict[str, float]) -> None:
+    def _async_engine_distances(
+        self, distances: dict[str, float], rssi: dict[str, float] | None = None
+    ) -> None:
         """Distances computed by BLE Radar's engine from the advertisements."""
+        self._current_rssi = dict(rssi or {})
         current = {
             proxy: value
             for proxy, value in distances.items()
