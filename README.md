@@ -143,6 +143,17 @@ floor. The calibration is complete when every room has its centre.
 
 ![Guided calibration: the point to reach is highlighted in orange, recorded points are green](img/panel-calibration.png)
 
+**Automatic signal calibration.** For every point recorded with a device followed by
+BLE Radar, the signal (RSSI) of each proxy is saved with the point. Knowing where the
+point is, where the proxies are (placed by hand) and the scale of the floor, BLE Radar
+knows the true distance from each proxy and fits the model to your house: the signal
+at 1 m of each proxy (it includes the differences between proxy models and the loss of
+a proxy inside a wall box), the attenuation of the house and how much each phone
+transmits stronger or weaker than the others. It updates at every recorded point,
+drops outliers, and the Calibration tab shows what is missing (scale, placed proxies,
+points), the values found and the median error in metres; it can be turned off. Until
+there are enough points, *Signal at 1 metre* and *Attenuation* of the options are used.
+
 ### 4. Map
 
 Shows rooms, proxies and the position of the tracked devices in real time.

@@ -70,6 +70,8 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
         ws_guided_points,
         ws_nearby,
         ws_convert_tracker,
+        ws_signal,
+        ws_signal_enable,
         ws_fit_floor,
         ws_fix_points,
         ws_clear_points,
@@ -687,3 +689,33 @@ async def ws_clear_points(
     removed = map_store.clear_points(msg.get("tracker"))
     await map_store.async_save()
     connection.send_result(msg["id"], {"removed": removed})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "ble_fingerprint/signal"})
+@callback
+def ws_signal(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """State of the automatic signal calibration."""
+    # pylint: disable-next=import-outside-toplevel
+    from .signal_model import signal_status
+
+    connection.send_result(msg["id"], signal_status(get_map_store(hass)))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "ble_fingerprint/signal_enable", vol.Required("enabled"): bool}
+)
+@websocket_api.async_response
+async def ws_signal_enable(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Use (or not) the automatic signal calibration."""
+    map_store = get_map_store(hass)
+    if msg["enabled"]:
+        map_store.data.pop("signal_disabled", None)
+    else:
+        map_store.data["signal_disabled"] = True
+    await map_store.async_save()
+    connection.send_result(msg["id"])

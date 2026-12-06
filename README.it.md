@@ -144,6 +144,17 @@ calibrazione è completa quando ogni stanza ha il suo centro.
 
 ![Calibrazione guidata: il punto da raggiungere è evidenziato in arancione, quelli già registrati sono verdi](img/panel-calibration.png)
 
+**Calibrazione automatica del segnale.** Per ogni punto registrato con un dispositivo
+seguito da BLE Radar viene salvato anche il segnale (RSSI) di ogni proxy. Sapendo dov'è
+il punto, dove sono i proxy (posizionati a mano) e la scala del piano, BLE Radar conosce
+la distanza vera da ogni proxy e adatta il modello alla tua casa: il segnale a 1 m di
+ogni proxy (comprende le differenze tra modelli di proxy e la perdita di un proxy in
+una scatola a muro), l'attenuazione della casa e quanto ogni telefono trasmette più
+forte o più piano degli altri. Si aggiorna a ogni punto registrato, scarta le misure
+anomale, e la scheda Calibrazione mostra cosa manca (scala, proxy posizionati, punti),
+i valori trovati e l'errore mediano in metri; si può disattivare. Finché i punti non
+bastano si usano *Segnale a 1 metro* e *Attenuazione* delle opzioni.
+
 ### 4. Mappa
 
 Mostra in tempo reale stanze, proxy e posizione dei dispositivi tracciati.

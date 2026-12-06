@@ -415,9 +415,11 @@ class TargetTracker:
         self,
         hub: Hub,
         target: Target,
-        on_distances: Callable[[dict[str, float]], None],
+        on_distances: Callable[[dict[str, float], dict[str, float]], None],
+        device: str | None = None,
     ) -> None:
         self.hub = hub
+        self.device = device
         self.matcher = Matcher(target)
         self._on_distances = on_distances
         self._window = RssiWindow()
@@ -453,14 +455,23 @@ class TargetTracker:
 
     def publish(self, now: float) -> None:
         settings = self.hub.settings
+        model = self.hub.signal
         distances: dict[str, float] = {}
+        rssi_by_proxy: dict[str, float] = {}
         for source, rssi in self._window.medians(now).items():
             name = self.hub.names.name(source)
-            rssi += settings.offset(source)
-            distance = round(rssi_to_metres(rssi, settings.ref_power, settings.attenuation), 2)
+            # raw signal, used by the automatic calibration
+            if name not in rssi_by_proxy or rssi > rssi_by_proxy[name]:
+                rssi_by_proxy[name] = rssi
+            distance = model.distance(name, self.device, rssi) if model is not None else None
+            if distance is None:
+                distance = rssi_to_metres(
+                    rssi + settings.offset(source), settings.ref_power, settings.attenuation
+                )
+            distance = round(distance, 2)
             if name not in distances or distance < distances[name]:
                 distances[name] = distance
-        self._on_distances(distances)
+        self._on_distances(distances, rssi_by_proxy)
 
 
 class Hub:
@@ -469,15 +480,20 @@ class Hub:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.settings = DistanceSettings()
+        # automatic calibration from the floor plan (signal_model.py), if any
+        self.signal: Any = None
         self.names = ProxyNames(hass)
         self._trackers: list[TargetTracker] = []
         self._unsubs: list[CALLBACK_TYPE] = []
 
     @callback
     def async_add(
-        self, target: Target, on_distances: Callable[[dict[str, float]], None]
+        self,
+        target: Target,
+        on_distances: Callable[[dict[str, float], dict[str, float]], None],
+        device: str | None = None,
     ) -> CALLBACK_TYPE:
-        tracker = TargetTracker(self, target, on_distances)
+        tracker = TargetTracker(self, target, on_distances, device)
         self._trackers.append(tracker)
         self._async_start()
 

@@ -764,7 +764,8 @@ class BleRadarPanel extends HTMLElement {
         </div>
       </div>
       ${this._mapHtml()}
-      <p class="hint">${t("calib.legend")}</p>`;
+      <p class="hint">${t("calib.legend")}</p>
+      ${this._renderSignalCard()}`;
 
     this._bindFloorSelect(body);
     body.querySelector("#c-tracker").addEventListener("change", (ev) => {
@@ -784,6 +785,12 @@ class BleRadarPanel extends HTMLElement {
     });
     body.querySelector("[data-c=clear-all]")?.addEventListener("click", () =>
       this._clearPoints(null, t("confirm.clear_all")));
+    if (this._signal === undefined) this._loadSignal();
+    body.querySelector("[data-action=signal-toggle]")?.addEventListener("click", async () => {
+      await this._ws("signal_enable", { enabled: !this._signal.enabled },
+        t(this._signal.enabled ? "signal.disabled_msg" : "signal.enabled_msg"));
+      await this._loadSignal();
+    });
     body.querySelectorAll("[data-c-room]").forEach((row) => row.addEventListener("click", () =>
       this._loadGuidedPoints(row.dataset.cRoom)));
     this._drawOverlay();
@@ -831,6 +838,43 @@ class BleRadarPanel extends HTMLElement {
       }, g);
       label.textContent = String(i + 1);
     });
+  }
+
+  async _loadSignal() {
+    try {
+      this._signal = await this._hass.connection.sendMessagePromise({ type: "ble_fingerprint/signal" });
+    } catch (_err) {
+      this._signal = null;
+    }
+    if (this._tab === "calibrate") this._render();
+  }
+
+  // Automatic signal calibration: what is ready, what is missing, the result
+  _renderSignalCard() {
+    const t = this._t;
+    const sig = this._signal;
+    if (!sig) return "";
+    const model = sig.model;
+    const names = Object.fromEntries((this._config.trackers || []).map((tr) => [tr.id, tr.name]));
+    const check = (ok, text) => `<li class="${ok ? "ok" : "warn"}">${ok ? "✓" : "•"} ${text}</li>`;
+    const steps = `<ul class="checks">
+      ${check(!sig.floors_without_scale.length, sig.floors_without_scale.length ? t("signal.need_scale") : t("signal.scale_ok"))}
+      ${check(sig.placed_proxies >= 3, t("signal.proxies", { count: sig.placed_proxies }))}
+      ${check(sig.points >= sig.needed.points, t("signal.points", { count: sig.points, needed: sig.needed.points }))}
+      ${sig.points_without_rssi ? `<li class="muted">${t("signal.without_rssi", { count: sig.points_without_rssi })}</li>` : ""}
+    </ul>`;
+    const result = model ? `
+      <p>${t(sig.enabled ? "signal.active" : "signal.inactive", {
+        points: model.points, error: model.error_m ?? "—", attenuation: model.attenuation })}</p>
+      <table><tr><th>${t("signal.col_proxy")}</th><th>${t("signal.col_ref")}</th><th>${t("signal.col_measures")}</th></tr>
+        ${Object.entries(model.proxies).map(([proxy, ref]) => `<tr><td>${escapeHtml(proxy)}</td>
+          <td>${ref} dBm</td><td>${sig.observations_by_proxy[proxy] ?? "—"}</td></tr>`).join("")}</table>
+      ${Object.keys(model.devices).length > 1 ? `<p class="hint">${t("signal.devices")} ${Object.entries(model.devices)
+        .map(([id, dB]) => `${escapeHtml(names[id] || id)} ${dB > 0 ? "+" : ""}${dB} dB`).join(" · ")}</p>` : ""}
+      <div class="row"><button data-action="signal-toggle">${t(sig.enabled ? "signal.disable" : "signal.enable")}</button></div>`
+      : `<p class="muted">${t("signal.not_yet")}</p>`;
+    return `<div class="card"><h3>${t("signal.title")}</h3>
+      <p class="hint">${t("signal.intro")}</p>${steps}${result}</div>`;
   }
 
   // Rooms of the floor: centre (required) and corners (optional) recorded
@@ -895,6 +939,7 @@ class BleRadarPanel extends HTMLElement {
       clearInterval(timer);
       c.busy = false;
       this._config = await loadConfig(this._hass).catch(() => this._config);
+      this._signal = undefined;
       this._render();
     }
   }
@@ -905,6 +950,7 @@ class BleRadarPanel extends HTMLElement {
     const result = await this._ws("clear_points", tracker ? { tracker } : {});
     this._message = { text: this._t("msg.points_cleared", { count: result.removed }) };
     this._config = await loadConfig(this._hass).catch(() => this._config);
+    this._signal = undefined;
     if (c.room) await this._loadGuidedPoints(c.room); else this._render();
   }
 
@@ -924,6 +970,7 @@ class BleRadarPanel extends HTMLElement {
       this._message = { error: true, text: err.message || String(err) };
     }
     this._config = await loadConfig(this._hass).catch(() => this._config);
+    this._signal = undefined;
     // the point may still exist with the measurements of another device
     const index = c.index;
     await this._loadGuidedPoints(c.room);
@@ -1233,6 +1280,9 @@ const PANEL_STYLE = `
   label.file input { display: none; }
   .muted, .hint { color: var(--secondary-text-color); font-size: 13px; }
   .small { font-size: 12px; }
+  ul.checks { list-style: none; padding: 0; margin: 8px 0; }
+  ul.checks li { margin: 2px 0; }
+  ul.checks li.ok { color: var(--success-color, #2e7d32); }
   code.bt-id { font-size: 12px; word-break: break-all; user-select: all; }
   tr.clickable { cursor: pointer; }
   tr.selected td { background: var(--secondary-background-color, #eee); }

@@ -318,3 +318,15 @@ async def test_bermuda_calibration_taken_over(hass):
     hass.config_entries.async_update_entry(entry, options={**entry.options, "ref_power": -70.0})
     await hass.async_block_till_done()
     assert entry.options["ref_power"] == -70.0
+
+
+async def test_points_record_the_signal(hass, freezer):
+    [handler] = await _setup(hass)
+    radio = Radio()
+    await _advertise(hass, handler, radio, "41:97:11:1B:C9:D5", cucina=-60.0, salotto=-75.0)
+    await hass.services.async_call(DOMAIN, "record_vertex", {
+        "entity_id": ENTITY, "room": "Cucina", "vertex_id": "p1", "x": 2, "y": 1, "duration": 0,
+    }, blocking=True)
+    vertex = hass.data[DOMAIN]["map"].rooms["Cucina"]["p1"]
+    assert vertex["rssi"] == {"b1": {"cucina": -60.0, "salotto": -75.0}}
+    assert vertex["device"] == "b1" and set(vertex["distances"]) == {"cucina", "salotto"}
