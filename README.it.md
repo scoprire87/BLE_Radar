@@ -52,6 +52,10 @@ per primi quelli di [Bermuda](https://github.com/agittins/bermuda). Per ognuno n
 sensore di posizione. Quando Bermuda crea un nuovo sensore di distanza (ad esempio
 perché hai aggiunto uno Shelly) l'integrazione lo include da sola.
 
+Bermuda crea **disattivati** i sensori *Distance to …* di un nuovo dispositivo: questi
+dispositivi sono elencati in **Sensori di distanza da attivare**, con un pulsante per
+aprire il dispositivo e attivarli.
+
 **Trova dispositivi Bluetooth** aiuta con i dispositivi non ancora tracciati da
 Bermuda:
 

@@ -351,8 +351,22 @@ async def test_websocket_trackers(hass, hass_ws_client):
     await hass.async_block_till_done()
     client = await hass_ws_client(hass)
 
+    # earbuds added to Bermuda: their distance sensors are created disabled
+    buds = dr.async_get(hass).async_get_or_create(
+        config_entry_id=bermuda.entry_id, identifiers={("bermuda", "buds")}, name="Earbuds"
+    )
+    for proxy in ("cucina", "salotto"):
+        ent_reg.async_get_or_create(
+            "sensor", "bermuda", f"buds_distance_to_{proxy}", device_id=buds.id,
+            suggested_object_id=f"earbuds_distance_to_{proxy}", config_entry=bermuda,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+        )
+
     resp = await _ws(client, "devices")
-    [candidate] = resp["result"]["devices"]
+    earbuds, candidate = resp["result"]["devices"]
+    assert earbuds["device_id"] == buds.id
+    assert earbuds["sensors"] == [] and earbuds["disabled_sensors"] == 2
+    assert candidate["disabled_sensors"] == 0
     assert candidate["device_id"] == device.id and candidate["bermuda"] is True
     assert sorted(candidate["sensors"]) == [
         "sensor.telefono_distance_to_cucina", "sensor.telefono_distance_to_salotto"

@@ -62,6 +62,10 @@ devices first. Each tracked device gets a position sensor. When Bermuda creates 
 distance sensor for the device (for example after adding a proxy), it is picked up
 automatically.
 
+Bermuda creates the *Distance to …* sensors of a new device **disabled**: such devices
+are listed under **Distance sensors to enable**, with a button to open the device and
+enable them.
+
 **Find Bluetooth devices** helps with devices not yet tracked by Bermuda:
 
 - **Search nearby devices** lists what the proxies hear, closest first: bring the

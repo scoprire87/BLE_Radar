@@ -947,7 +947,9 @@ class BleRadarPanel extends HTMLElement {
     const trackers = this._config.trackers || [];
     const devices = this._devices;
     const used = new Set(trackers.map((t) => t.device_id).filter(Boolean));
-    const available = (devices || []).filter((d) => !used.has(d.device_id));
+    const available = (devices || []).filter((d) => !used.has(d.device_id) && d.sensors.length);
+    // distance sensors exist but are all disabled (Bermuda's default)
+    const toEnable = (devices || []).filter((d) => !used.has(d.device_id) && !d.sensors.length && d.disabled_sensors);
     const deviceName = (id) => (devices || []).find((d) => d.device_id === id)?.name || id || t("devices.manual");
     body.innerHTML = `
       <div class="card">
@@ -976,10 +978,21 @@ class BleRadarPanel extends HTMLElement {
           </div>
           <p class="hint">${t("devices.hint")}</p>`
         : `<div class="empty">${t("devices.empty")}</div>`}
+        ${toEnable.length ? `
+        <h4>${t("devices.to_enable_title")}</h4>
+        <p class="hint">${t("devices.to_enable_hint")}</p>
+        <table>${toEnable.map((d) => `<tr>
+          <td>${escapeHtml(d.name)}</td>
+          <td class="muted small">${t("devices.disabled_count", { count: d.disabled_sensors })}</td>
+          <td><button data-open-device="${d.device_id}">${t("devices.open_device")}</button></td></tr>`).join("")}</table>` : ""}
       </div>
       ${this._renderBluetoothCard()}`;
     this._bindBluetoothCard(body);
 
+    body.querySelectorAll("[data-open-device]").forEach((btn) => btn.addEventListener("click", () => {
+      history.pushState(null, "", `/config/devices/device/${btn.dataset.openDevice}`);
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    }));
     body.querySelectorAll("[data-remove]").forEach((btn) => btn.addEventListener("click", () => {
       const tracker = trackers[Number(btn.dataset.remove)];
       if (!window.confirm(t("confirm.remove_tracker", { name: tracker.name }))) return;
