@@ -399,7 +399,7 @@ def ws_get_devices(
     device_registry = dr.async_get(hass)
     devices: dict[str, dict[str, Any]] = {}
     for entity in entity_registry.entities.values():
-        if entity.device_id is None or entity.disabled_by or not is_distance_sensor(entity):
+        if entity.device_id is None or not is_distance_sensor(entity):
             continue
         device = devices.get(entity.device_id)
         if device is None:
@@ -411,8 +411,14 @@ def ws_get_devices(
                 "name": dev.name_by_user or dev.name or entity.device_id,
                 "bermuda": entity.platform == BERMUDA_DOMAIN,
                 "sensors": [],
+                # Bermuda creates its "Distance to ..." sensors disabled: a
+                # device with only disabled ones cannot be tracked yet
+                "disabled_sensors": 0,
             }
-        device["sensors"].append(entity.entity_id)
+        if entity.disabled_by:
+            device["disabled_sensors"] += 1
+        else:
+            device["sensors"].append(entity.entity_id)
 
     result = sorted(
         devices.values(), key=lambda d: (not d["bermuda"], d["name"].lower())
