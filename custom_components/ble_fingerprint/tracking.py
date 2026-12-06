@@ -53,7 +53,8 @@ REFRESH_SECONDS = 5
 
 _MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 _IBEACON = re.compile(r"^[0-9A-F]{32}_\d+_\d+$")
-_PATTERN = re.compile(r"^([0-9a-f]{4}):((?:[0-9a-f]{2}){1,31})$")
+# manufacturer id and data; "*" at the end: only the start of the data
+_PATTERN = re.compile(r"^([0-9a-f]{4}):((?:[0-9a-f]{2}){1,31})(\*?)$")
 _RANGE_UNIQUE_ID = re.compile(r"([0-9a-f]{2}(?::[0-9a-f]{2}){5})_range$", re.IGNORECASE)
 _NAME_SUFFIX = re.compile(r"\s*\([0-9A-Fa-f:]{17}\)$")
 
@@ -115,8 +116,9 @@ class Matcher:
         # resolved private addresses (an RPA lives ~15 minutes)
         self._resolved: OrderedDict[str, bool] = OrderedDict()
         if target.kind == KIND_PATTERN:
-            mid, data = _PATTERN.match(target.value).groups()  # type: ignore[union-attr]
+            mid, data, prefix = _PATTERN.match(target.value).groups()  # type: ignore[union-attr]
             self._manufacturer_id, self._data = int(mid, 16), bytes.fromhex(data)
+            self._prefix = bool(prefix)
         elif target.kind == KIND_IRK:
             self._cipher = _cipher_for_irk(bytes.fromhex(target.value))
 
@@ -128,7 +130,10 @@ class Matcher:
             beacon = ibeacon_id(manufacturer_data)
             return beacon is not None and beacon[0] == self.target.value
         if kind == KIND_PATTERN:
-            return manufacturer_data.get(self._manufacturer_id) == self._data
+            data = manufacturer_data.get(self._manufacturer_id)
+            if data is None:
+                return False
+            return data.startswith(self._data) if self._prefix else data == self._data
         if kind == KIND_IRK:
             if self._cipher is None or not is_private_address(address):
                 return False

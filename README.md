@@ -72,7 +72,10 @@ tracked device gets a position sensor.
   the same manufacturer data (for example earbuds with Google Fast Pair). Data that came
   from two or more addresses is listed first: the more addresses, the surer it is the
   same device. A device not in the list can be added by pasting its manufacturer id and
-  data, as shown by an app like nRF Connect (e.g. `0x1727 080302509BB581493E10`).
+  data, as shown by an app like nRF Connect (e.g. `0x1727 080302509BB581493E10`). If
+  only the first bytes stay the same (compare the data at different times), write them
+  followed by `*`, e.g. `0x1727 080302*`: other devices of the same model are then
+  recognised too.
   Earbuds are usually heard only with the case open and while not connected to such an
   app.
 - **Phones with a private address** (iPhone, Android without the app transmitter) change

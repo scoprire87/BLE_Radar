@@ -72,7 +72,9 @@ posizione.
   Pair). In alto i dati arrivati da due o più indirizzi: più indirizzi, più è sicuro che
   sia lo stesso dispositivo. Un dispositivo che non è nell'elenco si aggiunge incollando
   id del produttore e dati, come li mostra un'app come nRF Connect (es.
-  `0x1727 080302509BB581493E10`). Le cuffie di solito si sentono solo con la custodia
+  `0x1727 080302509BB581493E10`). Se restano uguali solo i primi byte (confronta i dati
+  in momenti diversi), scrivi quelli seguiti da `*`, es. `0x1727 080302*`: verranno
+  riconosciuti anche altri dispositivi dello stesso modello. Le cuffie di solito si sentono solo con la custodia
   aperta e quando non sono connesse a un'app del genere.
 - **Telefoni con indirizzo privato** (iPhone, Android senza il trasmettitore dell'app)
   cambiano MAC ogni pochi minuti: incolla l'**IRK** del telefono e BLE Radar ne

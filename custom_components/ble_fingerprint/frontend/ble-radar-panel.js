@@ -1187,14 +1187,15 @@ class BleRadarPanel extends HTMLElement {
   }
 }
 
-// "1727:0803…", "0x1727 0803…" or "0x1727 · 08 03 …" → "1727:0803…" (null if not valid)
+// "1727:0803…", "0x1727 0803…" or "0x1727 · 08 03 …" → "1727:0803…" (null if not valid);
+// "*" at the end: only the start of the data
 function parsePattern(text) {
   const match = text.toLowerCase().replace(/0x/g, "")
-    .match(/^([0-9a-f]{1,4})\s*[:·,;\s-]\s*([0-9a-f][0-9a-f\s:-]*)$/);
+    .match(/^([0-9a-f]{1,4})\s*[:·,;\s-]\s*([0-9a-f][0-9a-f\s:-]*?)\s*(\*?)$/);
   if (!match) return null;
   const data = match[2].replace(/[\s:-]/g, "");
   if (data.length < 2 || data.length > 62 || data.length % 2) return null;
-  return `${match[1].padStart(4, "0")}:${data}`;
+  return `${match[1].padStart(4, "0")}:${data}${match[3]}`;
 }
 
 // Short text of a target (the IRK is a secret: only its first digits)
