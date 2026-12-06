@@ -345,7 +345,8 @@ class BleRadarPanel extends HTMLElement {
         const a = tr.state?.attributes || {};
         return `<tr><td><span class="dot" style="background:${tr.color}"></span></td>
           <td>${escapeHtml(tr.name)}</td><td>${escapeHtml(roomState(this._hass, tr.state))}
-            ${a.status && a.status !== "ok" ? `<div class="muted small">${t(`status.${a.status}`, { proxies: a.proxies ?? 0 })}</div>` : ""}</td>
+            ${a.stale ? `<div class="muted small">${t("map.last_known", { when: escapeHtml(sinceText(t, a.last_seen)) })}</div>` : ""}
+            ${a.status && a.status !== "ok" && !a.stale ? `<div class="muted small">${t(`status.${a.status}`, { proxies: a.proxies ?? 0 })}</div>` : ""}</td>
           <td>${escapeHtml(a.floor_name ?? "—")}</td>
           <td>${a.confidence != null ? Math.round(a.confidence * 100) + "%" : "—"}</td>
           <td>${a.method ? escapeHtml(t(`method.${a.method}`)) : "—"}</td></tr>`;
@@ -954,19 +955,22 @@ class BleRadarPanel extends HTMLElement {
     body.innerHTML = `
       <div class="card">
         <h3>${t("devices.tracked")}</h3>
-        ${trackers.length ? `<table><tr><th>${t("col.name")}</th><th>${t("col.device")}</th><th>${t("col.sensors")}</th><th>${t("col.calibration")}</th><th>${t("col.entity")}</th><th></th></tr>
+        ${trackers.length ? `<table><tr><th>${t("col.name")}</th><th>${t("col.device")}</th><th>${t("col.sensors")}</th><th>${t("col.calibration")}</th><th>${t("col.keep_last")}</th><th>${t("col.entity")}</th><th></th></tr>
           ${trackers.map((tr, i) => `<tr>
             <td><input data-name="${i}" value="${escapeHtml(tr.name)}"></td>
-            <td>${escapeHtml(deviceName(tr.device_id))}</td>
-            <td>${tr.proxy_sensors.length}</td>
+            <td>${tr.target ? `${t(`target.${tr.target.kind}`)}<div class="muted small">${escapeHtml(targetText(tr.target))}</div>`
+              : `${escapeHtml(deviceName(tr.device_id))}${tr.device_id ? `<div><button class="small" data-convert="${i}">${t("devices.convert")}</button></div>` : ""}`}</td>
+            <td>${tr.target ? t("devices.engine") : tr.proxy_sensors.length}</td>
             <td class="small">${tr.own_points
               ? t("devices.calibration", { points: tr.own_points, factor: (tr.distance_factor ?? 1).toFixed(2) })
               : t("devices.calibration_shared")}</td>
+            <td><input type="checkbox" data-keep="${i}" ${tr.keep_last ? "checked" : ""} title="${t("devices.keep_last_hint")}"></td>
             <td class="muted">${escapeHtml(tr.entity_id || "—")}</td>
             <td><button data-remove="${i}" class="danger">${t("devices.remove")}</button></td></tr>`).join("")}</table>
           <div class="row"><button data-action="save-names">${t("devices.save_names")}</button></div>`
         : `<div class="empty">${t("devices.none")}</div>`}
       </div>
+      ${this._renderBluetoothCard()}
       <div class="card">
         <h3>${t("devices.add_title")}</h3>
         ${devices === null ? `<div class="muted">${t("loading")}</div>` : available.length ? `
@@ -985,10 +989,15 @@ class BleRadarPanel extends HTMLElement {
           <td>${escapeHtml(d.name)}</td>
           <td class="muted small">${t("devices.disabled_count", { count: d.disabled_sensors })}</td>
           <td><button data-open-device="${d.device_id}">${t("devices.open_device")}</button></td></tr>`).join("")}</table>` : ""}
-      </div>
-      ${this._renderBluetoothCard()}`;
+      </div>`;
     this._bindBluetoothCard(body);
 
+    body.querySelectorAll("[data-convert]").forEach((btn) => btn.addEventListener("click", () =>
+      this._convertTracker(trackers[Number(btn.dataset.convert)])));
+    body.querySelectorAll("[data-keep]").forEach((box) => box.addEventListener("change", () => {
+      const updated = trackers.map((tr, i) => (i === Number(box.dataset.keep) ? { ...tr, keep_last: box.checked } : tr));
+      this._saveTrackers(updated, t(box.checked ? "msg.keep_last_on" : "msg.keep_last_off"));
+    }));
     body.querySelectorAll("[data-open-device]").forEach((btn) => btn.addEventListener("click", () => {
       history.pushState(null, "", `/config/devices/device/${btn.dataset.openDevice}`);
       window.dispatchEvent(new CustomEvent("location-changed"));
@@ -1023,16 +1032,14 @@ class BleRadarPanel extends HTMLElement {
     } else if (scan) {
       const r = scan.result;
       list = `
-        ${!r.bermuda ? `<div class="message error">${t("bt.no_bermuda")}</div>` : ""}
         ${r.devices.length ? `<table><tr><th>${t("col.name")}</th><th>${t("bt.type")}</th><th>${t("bt.signal")}</th><th>${t("bt.to_add")}</th></tr>
           ${r.devices.map((d, i) => `<tr>
             <td>${escapeHtml(d.name)}<div class="muted small">${escapeHtml(d.detail)}</div></td>
             <td>${t(`bt.kind.${d.kind}`)}</td>
             <td title="${d.rssi} dBm">${signalBars(d.rssi)}</td>
-            <td>${d.tracked ? `<span class="muted">${t("bt.tracked")}</span>`
-              : `<code class="bt-id">${escapeHtml(d.id)}</code> <button data-copy="${i}">${t("bt.copy")}</button>`}</td></tr>`).join("")}</table>
-          ${r.bermuda ? `<p class="hint">${t("bt.how_to_add")}</p>
-          <div class="row"><button data-action="open-bermuda" class="primary">${t("bt.open_bermuda")}</button></div>` : ""}`
+            <td>${d.tracked ? `<span class="muted">${t("bt.tracked_radar")}</span>`
+              : `<button data-track="${i}" class="primary">${t("bt.track")}</button>`}
+              ${d.kind === "pattern" ? `<div class="muted small">${t("bt.addresses", { count: d.addresses })}</div>` : ""}</td></tr>`).join("")}</table>`
           : `<div class="empty">${t("bt.none")}</div>`}
         ${r.private ? `<p class="hint">${t("bt.private", { count: r.private })}</p>` : ""}`;
     }
@@ -1053,16 +1060,13 @@ class BleRadarPanel extends HTMLElement {
 
   _bindBluetoothCard(body) {
     body.querySelector("[data-action=scan]")?.addEventListener("click", () => this._scanBluetooth());
-    body.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", () =>
-      this._copyId(this._scan.result.devices[Number(btn.dataset.copy)].id, btn)));
-    // Bermuda's own options choose the tracked devices: BLE Radar only shows what to add
-    body.querySelector("[data-action=open-bermuda]")?.addEventListener("click", () => {
-      history.pushState(null, "", "/config/integrations/integration/bermuda");
-      window.dispatchEvent(new CustomEvent("location-changed"));
-    });
+    body.querySelectorAll("[data-track]").forEach((btn) => btn.addEventListener("click", () => {
+      const d = this._scan.result.devices[Number(btn.dataset.track)];
+      this._trackTarget(d.kind, d.id, d.name).then((ok) => { if (ok) { d.tracked = true; this._render(); } });
+    }));
     body.querySelector("[data-action=add-irk]")?.addEventListener("click", () => {
       const irk = body.querySelector("#irk").value.trim();
-      if (irk) this._addIrk(irk);
+      if (irk) this._trackTarget("irk", irk, "");
     });
   }
 
@@ -1077,48 +1081,58 @@ class BleRadarPanel extends HTMLElement {
     this._render();
   }
 
-  async _copyId(id, button) {
+  // Add a device followed by BLE Radar's own engine
+  async _trackTarget(kind, value, suggested) {
+    const t = this._t;
+    const name = window.prompt(t("bt.name_prompt"), suggested || "");
+    if (!name || !name.trim()) return false;
+    const trackers = this._config.trackers || [];
     try {
-      await navigator.clipboard.writeText(id);
+      await this._saveTrackers([...trackers, {
+        name: name.trim(), device_id: null, sensors: [], keep_last: kind === "pattern",
+        target: { kind, value },
+      }], t("msg.tracker_added", { name: name.trim() }));
     } catch (_err) {
-      // no clipboard (plain http): select the text so it can be copied by hand
-      const code = button.previousElementSibling;
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return;
+      return false;
     }
-    button.textContent = this._t("bt.copied");
+    return true;
   }
 
-  async _addIrk(irk) {
-    const t = this._t;
-    try {
-      const result = await this._hass.connection.sendMessagePromise({ type: "ble_fingerprint/track_irk", irk });
-      this._message = { text: t("bt.added", { name: result.title }) };
-    } catch (err) {
-      const code = err.code || "unknown";
-      const key = `bt.error.${code}`;
-      const text = t(key);
-      this._message = { error: true, text: text === key ? t("bt.error.unknown", { code }) : text };
-      this._render();
-      return;
-    }
-    this._render();
-    // Bermuda and creates the distance sensors after a few seconds
-    for (const delay of [5000, 15000, 30000]) setTimeout(() => this._loadDevices(), delay);
+  async _convertTracker(tracker) {
+    if (!window.confirm(this._t("confirm.convert", { name: tracker.name }))) return;
+    await this._ws("convert_tracker", { tracker: tracker.id }, this._t("msg.converted", { name: tracker.name }));
+    setTimeout(() => this._load(), 1500);
   }
 
   async _saveTrackers(trackers, okText) {
     await this._ws("save_trackers", {
-      trackers: trackers.map((tr) => ({ id: tr.id, name: tr.name, device_id: tr.device_id || null, sensors: tr.sensors || [] })),
+      trackers: trackers.map((tr) => ({
+        id: tr.id, name: tr.name, device_id: tr.device_id || null, sensors: tr.sensors || [],
+        target: tr.target || null, keep_last: Boolean(tr.keep_last),
+      })),
     }, okText);
     // the integration reloads: wait for the sensors to be ready
     setTimeout(() => this._load(), 1500);
     this._render();
   }
+}
+
+// Short text of a target (the IRK is a secret: only its first digits)
+function targetText(target) {
+  if (target.kind === "irk") return `${target.value.slice(0, 6)}…`;
+  if (target.kind === "pattern") return target.value.toUpperCase();
+  return target.value;
+}
+
+// "5 minutes ago", "3 hours ago", ... from an ISO date
+function sinceText(t, iso) {
+  const time = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(time)) return t("time.unknown");
+  const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
+  if (minutes < 60) return t("time.minutes", { n: minutes });
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return t("time.hours", { n: hours });
+  return t("time.days", { n: Math.round(hours / 24) });
 }
 
 // Five bars from the received power (-100 dBm far, -50 dBm close)

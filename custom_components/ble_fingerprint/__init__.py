@@ -26,6 +26,10 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_ATTENUATION,
+    CONF_REF_POWER,
+    DEFAULT_ATTENUATION,
+    DEFAULT_REF_POWER,
     CONF_DEVICE,
     CONF_NAME,
     CONF_SENSORS,
@@ -405,6 +409,12 @@ def get_trackers(entry: ConfigEntry) -> list[dict[str, Any]]:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Crea un sensore di posizione per ogni dispositivo tracciato."""
+    # pylint: disable-next=import-outside-toplevel
+    from .tracking import get_hub
+
+    settings = get_hub(hass).settings
+    settings.ref_power = float(entry.options.get(CONF_REF_POWER, DEFAULT_REF_POWER))
+    settings.attenuation = float(entry.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)) or DEFAULT_ATTENUATION
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
 

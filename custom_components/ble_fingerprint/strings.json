@@ -34,14 +34,18 @@
                             "map_scale": "Default scale (units per metre)",
                             "max_distance": "Maximum distance",
                             "top_k": "Nearest points (k)",
-                            "min_common_proxies": "Minimum common proxies"
+                            "min_common_proxies": "Minimum common proxies",
+                            "ref_power": "Signal at 1 metre",
+                            "attenuation": "Attenuation"
                         },
                         "data_description": {
                             "trilateration": "Estimate the proxy positions from vertices with coordinates and use them to refine x/y together with the fingerprint.",
                             "map_scale": "Only used for points without a floor or for floors whose scale is not set in the sidebar page.",
                             "max_distance": "Distances at or above this are ignored; an unseen proxy is treated as being at this distance.",
                             "top_k": "Number of most similar recorded points used to pick the room and compute the coordinates.",
-                            "min_common_proxies": "Proxies the current reading and a recorded point must share for the point to be considered."
+                            "min_common_proxies": "Proxies the current reading and a recorded point must share for the point to be considered.",
+                            "ref_power": "Signal strength (RSSI) received at 1 m from a proxy; used by BLE Radar to turn the signal into a distance. Lower it if devices look closer than they are.",
+                            "attenuation": "How quickly the signal fades with distance indoors (2 open space, 3 home, 4 many walls)."
                         }
                     }
                 },

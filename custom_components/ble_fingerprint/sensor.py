@@ -22,12 +22,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import get_trackers
 from .const import (
     CONF_CONFIRMATION_SECONDS,
     CONF_DEVICE,
+    CONF_KEEP_LAST,
     CONF_MAP_SCALE,
     CONF_MAX_DISTANCE,
     CONF_MIN_COMMON_PROXIES,
@@ -63,6 +65,7 @@ from .fingerprint import (
     score_vertices,
     vertices_by_floor,
 )
+from .tracking import Target, get_hub
 from .geometry import (
     PositionFilter,
     ProxyEstimate,
@@ -137,10 +140,11 @@ async def async_setup_entry(
     for tracker in get_trackers(entry):
         device_id = tracker.get(CONF_DEVICE)
         name = tracker.get(CONF_NAME) or DEFAULT_NAME
+        target = Target.from_tracker(tracker)
         proxy_sensors = async_resolve_proxy_sensors(
             hass, device_id, tracker.get(CONF_SENSORS)
         )
-        if not proxy_sensors:
+        if not proxy_sensors and target is None:
             _LOGGER.warning(
                 "%s: no distance sensor found, the position will stay unknown",
                 name,
@@ -170,6 +174,8 @@ async def async_setup_entry(
                 ),
                 map_scale=float(config.get(CONF_MAP_SCALE, DEFAULT_MAP_SCALE) or 1.0),
                 device_info=_device_info(hass, tracker[TRACKER_ID], name, device_id),
+                target=target,
+                keep_last=bool(tracker.get(CONF_KEEP_LAST)),
             )
         )
 
@@ -217,7 +223,7 @@ def _device_info(
     return info
 
 
-class BLEFingerprintSensor(SensorEntity):
+class BLEFingerprintSensor(SensorEntity, RestoreEntity):
     """Stanza e coordinate stimate confrontando le distanze con la mappa."""
 
     _attr_should_poll = False
@@ -239,12 +245,21 @@ class BLEFingerprintSensor(SensorEntity):
         trilateration: bool = DEFAULT_TRILATERATION,
         map_scale: float = DEFAULT_MAP_SCALE,
         device_info: DeviceInfo | None = None,
+        target: Target | None = None,
+        keep_last: bool = False,
     ) -> None:
         self._tracker_id = tracker_id
+        # devices followed by BLE Radar's own engine (address, iBeacon, IRK,
+        # manufacturer data): distances computed from the scanners
+        self._target = target
+        self._keep_last = keep_last
         self._attr_name = name
         self._attr_unique_id = unique_id
         self._proxy_sensors = proxy_sensors
-        self._known_proxies = {proxy_key(entity_id) for entity_id in proxy_sensors}
+        self._known_proxies: set[str] | None = (
+            None if target is not None
+            else {proxy_key(entity_id) for entity_id in proxy_sensors}
+        )
 
         self._confirmation_seconds = confirmation_seconds
         self._max_distance = max_distance
@@ -273,7 +288,7 @@ class BLEFingerprintSensor(SensorEntity):
 
         self._attr_native_value = UNKNOWN_ROOM
         self._attr_extra_state_attributes = _empty_attributes()
-        if not self._proxy_sensors:
+        if not self._proxy_sensors and target is None:
             self._attr_extra_state_attributes["status"] = "no_sensors"
         # distanze valide attuali, per entity_id del sensore
         self._current_distances: dict[str, float] = {}
@@ -415,6 +430,22 @@ class BLEFingerprintSensor(SensorEntity):
 
         self.hass.data[DOMAIN]["entities"][self._tracker_id] = self
 
+        if self._keep_last and (last := await self.async_get_last_state()) is not None:
+            if last.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                # last known position, until the device is heard again
+                self._attr_native_value = last.state
+                self._attr_extra_state_attributes = {
+                    **_empty_attributes(), **last.attributes, "stale": True,
+                    "status": "no_distances", "proxies": 0,
+                }
+                for key in ("friendly_name", "icon"):
+                    self._attr_extra_state_attributes.pop(key, None)
+
+        if self._target is not None:
+            self.async_on_remove(
+                get_hub(self.hass).async_add(self._target, self._async_engine_distances)
+            )
+
         self.async_on_remove(self._async_cleanup)
         if self._proxy_sensors:
             self.async_on_remove(
@@ -453,6 +484,19 @@ class BLEFingerprintSensor(SensorEntity):
         if self._cancel_unknown_timer is not None:
             self._cancel_unknown_timer()
             self._cancel_unknown_timer = None
+
+    @callback
+    def _async_engine_distances(self, distances: dict[str, float]) -> None:
+        """Distances computed by BLE Radar's engine from the advertisements."""
+        current = {
+            proxy: value
+            for proxy, value in distances.items()
+            if math.isfinite(value) and 0.0 <= value < self._max_distance
+        }
+        if current == self._current_distances:
+            return
+        self._current_distances = current
+        self._calculate_position()
 
     @callback
     def _async_distance_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -572,6 +616,8 @@ class BLEFingerprintSensor(SensorEntity):
             "score": estimate.score,
             "proxies": len(current),
             "status": "ok",
+            "stale": False,
+            "last_seen": dt_util.utcnow().replace(second=0, microsecond=0).isoformat(),
             "own_points": self._own_points,
             "distance_factor": self._distance_factor,
             "trilateration_proxies": fix.proxies if fix else 0,
@@ -632,9 +678,20 @@ class BLEFingerprintSensor(SensorEntity):
         self._cancel_unknown_timer = None
         if self._current_distances:
             return
-        _LOGGER.debug("BLE Radar: no proxy in range, position unknown")
         self._cancel_confirmation()
         self._pending_room = None
+        if self._keep_last and self._attr_native_value != UNKNOWN_ROOM:
+            # keep the last known position, marked as old
+            _LOGGER.debug("BLE Radar: no proxy in range, keeping the last position")
+            self._attr_extra_state_attributes = {
+                **(self._attr_extra_state_attributes or _empty_attributes()),
+                "stale": True, "status": "no_distances", "proxies": 0,
+            }
+            self._last_radii = {}
+            self._filter.reset()
+            self.async_write_ha_state()
+            return
+        _LOGGER.debug("BLE Radar: no proxy in range, position unknown")
         self._attr_native_value = UNKNOWN_ROOM
         self._attr_extra_state_attributes = _empty_attributes()
         self._last_radii = {}
@@ -658,6 +715,8 @@ def _empty_attributes() -> dict[str, Any]:
         # (no proxy hears it) | no_map (no recorded point) | no_match (no
         # recorded point shares enough proxies)
         "status": "no_distances",
+        "stale": False,
+        "last_seen": None,
         "trilateration_proxies": 0,
         "trilateration_rms": None,
     }

@@ -6,8 +6,6 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ble_fingerprint.bluetooth_devices import (
@@ -75,15 +73,6 @@ def test_normalize_irk():
     assert normalize_irk("1234") is None and normalize_irk("zz" * 16) is None
 
 
-def _bermuda(hass, devices=None):
-    entry = MockConfigEntry(
-        domain="bermuda", options={"configured_devices": devices or []},
-        state=ConfigEntryState.LOADED,
-    )
-    entry.add_to_hass(hass)
-    return entry
-
-
 async def _ws(client, command, **data):
     await client.send_json_auto_id({"type": f"ble_fingerprint/{command}", **data})
     return await client.receive_json()
@@ -97,9 +86,8 @@ async def test_websocket_nearby_and_track(hass, hass_ws_client):
     client = await hass_ws_client(hass)
 
     resp = await _ws(client, "nearby")
-    assert resp["result"] == {"bluetooth": False, "bermuda": False, "devices": [], "private": 0}
+    assert resp["result"] == {"bluetooth": False, "devices": [], "private": 0}
 
-    bermuda = _bermuda(hass)
     hass.config.components.add("bluetooth")
     now = time.monotonic()
     infos = [
@@ -112,30 +100,17 @@ async def test_websocket_nearby_and_track(hass, hass_ws_client):
         "custom_components.ble_fingerprint.bluetooth_devices._service_infos", return_value=infos
     ):
         resp = await _ws(client, "nearby")
-    result = resp["result"]
-    assert result["bluetooth"] and result["bermuda"]
-    assert [d["id"] for d in result["devices"]] == [BEACON_ID, "C4:30:18:AA:BB:CC"]
-    assert result["devices"][0]["name"] == "iBeacon"
+        result = resp["result"]
+        assert result["bluetooth"]
+        assert [d["id"] for d in result["devices"]] == [BEACON_ID, "C4:30:18:AA:BB:CC"]
+        assert result["devices"][0]["name"] == "iBeacon"
 
-    # BLE Radar never changes Bermuda's options: the user adds devices there
-    assert bermuda.options == {"configured_devices": []}
-
-    # phones by IRK go through Private BLE Device
-    key = "0123456789abcdef0123456789abcdef"
-    calls = []
-
-    async def flow_init(domain, context=None, data=None):
-        calls.append((domain, data))
-        if data["irk"] == key:
-            return {"type": FlowResultType.CREATE_ENTRY, "title": "Pixel"}
-        return {"type": FlowResultType.FORM, "flow_id": "x", "errors": {"irk": "irk_not_found"}}
-
-    with patch.object(hass.config_entries.flow, "async_init", side_effect=flow_init), \
-            patch.object(hass.config_entries.flow, "async_abort"):
-        resp = await _ws(client, "track_irk", irk=key.upper())
-        assert resp["success"] and resp["result"] == {"title": "Pixel"}
-        resp = await _ws(client, "track_irk", irk="ff" * 16)
-        assert resp["error"]["code"] == "irk_not_found"
-        resp = await _ws(client, "track_irk", irk="nope")
-        assert resp["error"]["code"] == "irk_not_valid"
-    assert calls == [("private_ble_device", {"irk": key}), ("private_ble_device", {"irk": "ff" * 16})]
+        # once tracked by BLE Radar, it is marked
+        resp = await _ws(client, "save_trackers", trackers=[
+            {"name": "Phone", "target": {"kind": "ibeacon", "value": BEACON_ID.lower()}},
+        ])
+        assert resp["success"], resp
+        await hass.async_block_till_done()
+        resp = await _ws(client, "nearby")
+        tracked = {d["id"]: d["tracked"] for d in resp["result"]["devices"]}
+        assert tracked == {BEACON_ID: True, "C4:30:18:AA:BB:CC": False}

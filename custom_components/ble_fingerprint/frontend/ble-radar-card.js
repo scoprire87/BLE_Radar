@@ -130,7 +130,8 @@ class BleRadarCard extends HTMLElement {
     if (legend) {
       legend.innerHTML = trackerStates(this._hass, this._config).map((t) => {
         const a = t.state?.attributes || {};
-        const where = t.state ? `${t.state.state}${a.floor && a.floor !== this._floorId ? ` (${a.floor_name})` : ""}` : "—";
+        let where = t.state ? `${t.state.state}${a.floor && a.floor !== this._floorId ? ` (${a.floor_name})` : ""}` : "—";
+        if (a.stale) where += ` ${i18n.translator(this._hass)("card.last_known")}`;
         return `<span><span class="dot" style="background:${t.color}"></span>${escapeHtml(t.name)}: <b>${escapeHtml(where)}</b></span>`;
       }).join("");
     }

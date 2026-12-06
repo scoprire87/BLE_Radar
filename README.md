@@ -9,9 +9,9 @@
 [![Tests](https://github.com/scoprire87/BLE_Radar/actions/workflows/tests.yml/badge.svg)](https://github.com/scoprire87/BLE_Radar/actions/workflows/tests.yml)
 
 Indoor positioning for Home Assistant. BLE Radar estimates the **room**, the **floor**
-and the **coordinates (x, y)** of a phone or tag from the BLE distances measured by your
-proxies, for example the `sensor.<device>_distance_to_<proxy>` sensors created by
-[Bermuda](https://github.com/agittins/bermuda) with ESPHome or Shelly Bluetooth proxies.
+and the **coordinates (x, y)** of a phone, tag or other Bluetooth device from the signal
+received by your Bluetooth proxies (ESPHome, Shelly, …). It listens to Home Assistant's
+Bluetooth itself: no other integration is needed.
 
 It combines two methods:
 - **fingerprinting**: the current distances are compared with reference points recorded
@@ -24,15 +24,16 @@ Everything is configured from a **sidebar page**: upload a floor plan, draw the 
 pick the devices to track and follow a guided calibration. A **dashboard card** shows
 the live position. No extra Python libraries are needed (no numpy/scipy).
 
-![How it works: BLE proxies measure the signal, Bermuda turns it into distances, BLE Radar combines fingerprinting and trilateration and publishes room, floor and coordinates](img/how-it-works.svg)
+![How it works: BLE proxies receive the signal, BLE Radar turns it into distances, combines fingerprinting and trilateration and publishes room, floor and coordinates](img/how-it-works.svg)
 
 ## Requirements
 
 - Home Assistant 2024.11 or newer.
-- Distance sensors for the device to track, typically from
-  [Bermuda](https://github.com/agittins/bermuda) (any integration that creates
-  `..._distance_to_<proxy>` sensors in metres works).
-- At least 3 Bluetooth proxies for trilateration; fingerprinting works with fewer.
+- The Bluetooth integration with one or more Bluetooth proxies (ESPHome, Shelly, …);
+  at least 3 for trilateration, fingerprinting works with fewer.
+- Nothing else. Devices that already have `..._distance_to_<proxy>` sensors from
+  another integration (for example [Bermuda](https://github.com/agittins/bermuda)) can
+  also be used.
 
 ## Installation
 
@@ -57,34 +58,36 @@ Everything is set up from the sidebar page (administrators only).
 
 ### 1. Devices
 
-Choose the devices to track: devices with "distance to …" sensors are listed, Bermuda
-devices first. Each tracked device gets a position sensor. When Bermuda creates a new
-distance sensor for the device (for example after adding a proxy), it is picked up
-automatically.
+In **Find Bluetooth devices**, bring the device next to a proxy and select **Search
+nearby devices**: the closest devices are at the top. **Track** adds it with a name, and
+BLE Radar follows it by itself. Each tracked device gets a position sensor.
 
-Bermuda creates the *Distance to …* sensors of a new device **disabled**: such devices
-are listed under **Distance sensors to enable**, with a button to open the device and
-enable them.
+- **iBeacon**: a fixed identifier, whatever MAC is used. **Android phones**: turn on the
+  *BLE Transmitter* sensor of the Home Assistant app (Settings → Companion app → Manage
+  sensors) and the phone shows up here.
+- **Fixed address**: tags, watches, bands.
+- **Manufacturer data**: devices that change address every few minutes but always send
+  the same manufacturer data (for example earbuds with Google Fast Pair), listed when
+  the same data comes from two or more addresses. Earbuds are only heard out of their
+  case.
+- **Phones with a private address** (iPhone, Android without the app transmitter) change
+  MAC every few minutes: paste the phone's **IRK** and BLE Radar recognises its
+  addresses. The IRK can't be read over the air; it comes from a device the phone is
+  paired with (for example the Keychain of a Mac on the same iCloud account, or an
+  ESP32 enrolment).
 
-**Find Bluetooth devices** helps with devices not yet tracked by Bermuda:
+BLE Radar turns the signal (RSSI) received by each proxy into a distance with the
+log-distance model (*Signal at 1 metre* and *Attenuation* in the options); differences
+between phones are corrected by the calibration of each device. Proxies are named after
+their device in Home Assistant (*Kitchen proxy* → `kitchen_proxy`).
 
-- **Search nearby devices** lists what the proxies hear, closest first: bring the
-  device next to a proxy. Each one shows the address (or iBeacon id) to add in
-  Bermuda: **Open Bermuda** → *Configure* → *Select Devices*, select it and save.
-  After a few seconds it appears in *Add a device*. BLE Radar never changes
-  Bermuda's settings itself.
-  - **iBeacon**: a fixed identifier, whatever MAC is used. **Android phones**: turn on
-    the *BLE Transmitter* sensor of the Home Assistant app (Settings → Companion app →
-    Manage sensors) and the phone shows up here, no IRK needed.
-  - **Fixed address**: tags, watches, bands, and earbuds that keep their MAC.
-    Earbuds are usually visible only while they are *not* connected to the phone
-    (case open, or just taken out): while playing audio they use classic Bluetooth,
-    which the proxies cannot hear. Search with the earbuds in use to check yours.
-- **Phones with a private address** (iPhone, Android without the app transmitter)
-  change MAC every few minutes and are only counted. Paste the phone's **IRK**: BLE
-  Radar adds it to Private BLE Device, which Bermuda tracks by itself. The IRK can't
-  be read over the air; it comes from a device the phone is paired with (for
-  example the Keychain of a Mac on the same iCloud account, or an ESP32 enrolment).
+**From distance sensors (optional)**: devices that already have *Distance to …*
+sensors from another integration can be used as well. Bermuda creates these sensors
+**disabled**: such devices are listed under **Distance sensors to enable**. A device
+tracked this way can be switched to BLE Radar's own engine with **Follow with BLE
+Radar** (its IRK, iBeacon or address is taken from the device); its position sensor,
+history and calibration stay, and maps recorded with Bermuda keep working because the
+proxies keep Bermuda's names.
 
 ### 2. Floor plan & rooms
 
@@ -175,6 +178,10 @@ show_rooms: true           # optional
     distance sensors), `no_distances` (no proxy hears it), `no_map` (no recorded
     point), `no_match` (too few proxies in common with the recorded points). The Map
     tab shows it next to the device;
+  - `stale`, `last_seen`: with **Last known position** turned on for the device (Devices
+    tab), when it is no longer heard the sensor keeps its last room and coordinates
+    with `stale: true` (also after a restart), and the map shows a dashed marker. Handy
+    to know where to start looking for lost earbuds;
   - `own_points`: points recorded with this device; `distance_factor`: correction
     applied to the points recorded with other devices;
   - `proxies`: proxies currently in range; `trilateration_proxies` and
@@ -274,8 +281,8 @@ floor in the sidebar page and record the points with the guided calibration.
 
 The trilateration engine, the quality score, the Kalman filter and the per-proxy
 correction are inspired by [BPS – BLE Positioning System](https://github.com/Hogster/BPS)
-by Hogster (MIT licence, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Distance
-sensors are usually provided by [Bermuda](https://github.com/agittins/bermuda).
+by Hogster (MIT licence, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The
+distance model is the same as [Bermuda](https://github.com/agittins/bermuda)'s.
 
 ## Development
 

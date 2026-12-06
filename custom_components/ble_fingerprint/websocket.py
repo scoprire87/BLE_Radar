@@ -18,7 +18,9 @@ from homeassistant.helpers import (
 
 from .const import (
     CONF_DEVICE,
+    CONF_KEEP_LAST,
     CONF_NAME,
+    CONF_TARGET,
     CONF_SENSORS,
     CONF_TRACKERS,
     DOMAIN,
@@ -26,8 +28,9 @@ from .const import (
     TRACKER_ID,
     TRACKER_UNIQUE_ID,
 )
-from .bluetooth_devices import TrackError, nearby, private_ble_add
+from .bluetooth_devices import nearby
 from .fingerprint import proxy_key, recorded_by
+from .tracking import KIND_ADDRESS, KIND_IBEACON, KIND_IRK, KINDS, Target
 from .geometry import (
     guided_points,
     nearest_point_on_polygon,
@@ -43,6 +46,12 @@ _POINT = vol.All(
     lambda p: [round(p[0], 1), round(p[1], 1)],
 )
 _NAME = vol.All(cv.string, vol.Strip, vol.Length(min=1, max=60))
+_TARGET = vol.Schema(
+    {
+        vol.Required("kind"): vol.In(KINDS),
+        vol.Required("value"): vol.All(cv.string, vol.Length(min=1, max=120)),
+    }
+)
 
 
 @callback
@@ -60,7 +69,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
         ws_save_trackers,
         ws_guided_points,
         ws_nearby,
-        ws_track_irk,
+        ws_convert_tracker,
         ws_fit_floor,
         ws_fix_points,
         ws_clear_points,
@@ -85,6 +94,10 @@ def _trackers_info(hass: HomeAssistant) -> list[dict[str, Any]]:
                     "name": tracker.get(CONF_NAME),
                     "device_id": tracker.get(CONF_DEVICE),
                     "sensors": tracker.get(CONF_SENSORS) or [],
+                    "target": target.as_dict()
+                    if (target := Target.from_tracker(tracker))
+                    else None,
+                    "keep_last": bool(tracker.get(CONF_KEEP_LAST)),
                     "entity_id": sensor.entity_id if sensor else None,
                     "proxy_sensors": sensor.proxy_sensors if sensor else [],
                     "own_points": sensor.own_points if sensor else 0,
@@ -437,6 +450,8 @@ def ws_get_devices(
                     vol.Required("name"): _NAME,
                     vol.Optional("device_id"): vol.Any(None, str),
                     vol.Optional("sensors", default=[]): [cv.entity_id],
+                    vol.Optional("target"): vol.Any(None, _TARGET),
+                    vol.Optional("keep_last", default=False): bool,
                 }
             )
         ],
@@ -468,9 +483,22 @@ def ws_save_trackers(
             CONF_DEVICE: item.get("device_id"),
             CONF_SENSORS: item.get("sensors") or [],
         }
+        if item.get("target"):
+            target = Target.parse(item["target"]["kind"], item["target"]["value"])
+            if target is None:
+                connection.send_error(
+                    msg["id"], "invalid_target", f"{item['name']}: not a valid {item['target']['kind']}"
+                )
+                return
+            tracker[CONF_TARGET] = target.as_dict()
+        elif old.get("pattern"):
+            # trackers of 2.6: kept as they are
+            tracker["pattern"] = old["pattern"]
+        if item.get("keep_last"):
+            tracker[CONF_KEEP_LAST] = True
         if old.get(TRACKER_UNIQUE_ID):
             tracker[TRACKER_UNIQUE_ID] = old[TRACKER_UNIQUE_ID]
-        if not tracker[CONF_DEVICE] and not tracker[CONF_SENSORS]:
+        if not (tracker[CONF_DEVICE] or tracker[CONF_SENSORS] or tracker.get(CONF_TARGET) or tracker.get("pattern")):
             connection.send_error(
                 msg["id"], "invalid_format", f"{item['name']}: choose a device"
             )
@@ -534,27 +562,73 @@ def ws_nearby(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     """Bluetooth devices heard nearby that can be tracked, closest first."""
-    connection.send_result(msg["id"], nearby(hass))
+    tracked = {
+        target.value
+        for entry in _entries(hass)
+        for tracker in entry.options.get(CONF_TRACKERS) or []
+        if (target := Target.from_tracker(tracker)) is not None
+    }
+    connection.send_result(msg["id"], nearby(hass, tracked))
 
 
 @websocket_api.require_admin
 @websocket_api.websocket_command(
-    {
-        vol.Required("type"): "ble_fingerprint/track_irk",
-        vol.Required("irk"): vol.All(cv.string, vol.Length(min=1, max=120)),
-    }
+    {vol.Required("type"): "ble_fingerprint/convert_tracker", vol.Required("tracker"): str}
 )
-@websocket_api.async_response
-async def ws_track_irk(
+@callback
+def ws_convert_tracker(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
-    """Add a phone by IRK through Private BLE Device (Bermuda follows it)."""
-    try:
-        title = await private_ble_add(hass, msg["irk"])
-    except TrackError as err:
-        connection.send_error(msg["id"], err.code, err.code)
-        return
-    connection.send_result(msg["id"], {"title": title})
+    """Follow a device tracked through its distance sensors with BLE Radar's engine.
+
+    The target comes from the device (Bermuda, Private BLE Device): its IRK,
+    iBeacon or Bluetooth address. The tracker keeps its id, so its sensor,
+    history and calibration stay.
+    """
+    for entry in _entries(hass):
+        trackers = list(entry.options.get(CONF_TRACKERS) or [])
+        for index, tracker in enumerate(trackers):
+            if tracker.get(TRACKER_ID) != msg["tracker"]:
+                continue
+            target = device_target(hass, tracker.get(CONF_DEVICE))
+            if target is None:
+                connection.send_error(msg["id"], "no_target", "No address, iBeacon or IRK found")
+                return
+            trackers[index] = {
+                **{k: v for k, v in tracker.items() if k not in (CONF_DEVICE, CONF_SENSORS)},
+                CONF_DEVICE: None,
+                CONF_SENSORS: [],
+                CONF_TARGET: target.as_dict(),
+            }
+            hass.config_entries.async_update_entry(
+                entry, options={**entry.options, CONF_TRACKERS: trackers}
+            )
+            connection.send_result(msg["id"], {"target": target.as_dict()})
+            return
+    connection.send_error(msg["id"], "not_found", "Tracked device not found")
+
+
+def device_target(hass: HomeAssistant, device_id: str | None) -> Target | None:
+    """Address, iBeacon or IRK of a device of another integration."""
+    device = dr.async_get(hass).async_get(device_id) if device_id else None
+    if device is None:
+        return None
+    for entry_id in device.config_entries:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is not None and entry.domain == "private_ble_device":
+            if target := Target.parse(KIND_IRK, str(entry.data.get("irk", ""))):
+                return target
+    pairs = set(device.connections) | set(device.identifiers)
+    for kind, value in pairs:
+        if kind == "private_ble_device" and (target := Target.parse(KIND_IRK, value)):
+            return target
+    for kind, value in pairs:
+        if kind == "ibeacon" and (target := Target.parse(KIND_IBEACON, value.replace("-", ""))):
+            return target
+    for kind, value in pairs:
+        if kind == dr.CONNECTION_BLUETOOTH and (target := Target.parse(KIND_ADDRESS, value)):
+            return target
+    return None
 
 
 @websocket_api.require_admin

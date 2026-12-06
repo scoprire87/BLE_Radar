@@ -1,18 +1,14 @@
-"""Find nearby Bluetooth devices to track with Bermuda.
-
-Three kinds of devices can be tracked:
+"""Find nearby Bluetooth devices that BLE Radar can track.
 
 * **iBeacon**: a fixed identifier (UUID, major, minor), for example the
-  *BLE Transmitter* sensor of the Home Assistant Android app, or a tag.
-  Bermuda tracks it as ``<uuid>_<major>_<minor>`` whatever MAC it uses.
+  *BLE Transmitter* sensor of the Home Assistant Android app, or a tag,
+  whatever MAC it uses (``<uuid>_<major>_<minor>``).
 * **Fixed address**: devices that keep the same MAC (many tags, watches,
-  bands, some earbuds while their case is open).
-
-The user adds iBeacons and addresses in Bermuda's own options (BLE Radar only
-shows what to add); phones by IRK go through Private BLE Device's config flow.
+  bands).
+* **Manufacturer data**: devices with a changing address that always send the
+  same manufacturer data (some earbuds).
 * **Phones with a private address** (iPhone, most Android phones) change MAC
-  every few minutes: they can only be followed with their IRK, through the
-  Private BLE Device integration, which Bermuda picks up by itself.
+  every few minutes: they can only be followed with their IRK.
 """
 from __future__ import annotations
 
@@ -23,13 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-
-BERMUDA_DOMAIN = "bermuda"
-BERMUDA_DEVICES = "configured_devices"
-PRIVATE_BLE_DOMAIN = "private_ble_device"
 
 APPLE = 0x004C
 # Seconds since the last advertisement for a device to be "nearby"
@@ -54,6 +44,9 @@ MANUFACTURERS = {
 KIND_IBEACON = "ibeacon"
 KIND_ADDRESS = "address"
 KIND_PRIVATE = "private"
+# a device with a changing address but always the same manufacturer data,
+# tracked by BLE Radar itself (see pattern.py)
+KIND_PATTERN = "pattern"
 
 
 
@@ -88,14 +81,24 @@ def is_private_address(address: str) -> bool:
         return False
 
 
-def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
+def pattern_id(manufacturer_id: int, data: bytes) -> str:
+    return f"{manufacturer_id:04x}:{data.hex()}"
+
+
+def classify(
+    adverts: list[Advert], tracked: set[str], tracked_patterns: set[str] | None = None
+) -> dict[str, Any]:
     """Nearby devices that can be tracked, closest first.
 
-    Devices with a private address are only counted: their MAC changes
-    within minutes, an IRK is needed to follow them.
+    Devices with a private address change MAC within minutes: they need an
+    IRK, unless they always send the same manufacturer data. Such data seen
+    with two or more addresses (or with a device name) is offered as a
+    "pattern"; the other private devices are only counted.
     """
     found: dict[str, dict[str, Any]] = {}
     private = 0
+    # manufacturer data of private addresses: addresses, best advert
+    patterns: dict[tuple[int, bytes], tuple[set[str], Advert]] = {}
     for advert in adverts:
         if advert.age > NEARBY_SECONDS:
             continue
@@ -115,6 +118,14 @@ def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
             }
         elif is_private_address(address):
             private += 1
+            for manufacturer_id, data in advert.manufacturer_data.items():
+                if manufacturer_id == APPLE or not data:
+                    continue  # Apple's data changes with the address
+                addresses, best = patterns.get((manufacturer_id, data), (set(), advert))
+                addresses.add(address)
+                if advert.rssi > best.rssi or (advert.name and not best.name):
+                    best = advert
+                patterns[(manufacturer_id, data)] = (addresses, best)
             continue
         else:
             key = address
@@ -127,11 +138,29 @@ def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
         item.update(rssi=advert.rssi, age=round(advert.age), tracked=key in tracked)
         if key not in found or advert.rssi > found[key]["rssi"]:
             found[key] = item
+    for (manufacturer_id, data), (addresses, best) in patterns.items():
+        if len(addresses) < 2 and not best.name:
+            continue
+        key = pattern_id(manufacturer_id, data)
+        manufacturer = MANUFACTURERS.get(manufacturer_id, f"0x{manufacturer_id:04X}")
+        found[key] = {
+            "kind": KIND_PATTERN,
+            "id": key,
+            "manufacturer_id": manufacturer_id,
+            "data": data.hex(),
+            "name": best.name or manufacturer,
+            "detail": f"{manufacturer} · {data.hex().upper()}",
+            "addresses": len(addresses),
+            "rssi": best.rssi,
+            "age": round(best.age),
+            "tracked": key in (tracked_patterns or set()),
+        }
+        private -= len(addresses)
     devices = sorted(
         found.values(),
         key=lambda d: (d["tracked"], d["kind"] != KIND_IBEACON, -d["rssi"]),
     )
-    return {"devices": devices, "private": private}
+    return {"devices": devices, "private": max(0, private)}
 
 
 # ---------------------------------------------------------------------------
@@ -139,30 +168,13 @@ def classify(adverts: list[Advert], tracked: set[str]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def bermuda_entry(hass: HomeAssistant):
-    """The loaded Bermuda config entry, if any."""
-    return next(
-        (
-            e
-            for e in hass.config_entries.async_entries(BERMUDA_DOMAIN)
-            if e.state is ConfigEntryState.LOADED
-        ),
-        None,
-    )
+def nearby(hass: HomeAssistant, tracked: set[str]) -> dict[str, Any]:
+    """Nearby devices heard by Home Assistant's Bluetooth scanners.
 
-
-def bermuda_tracked(hass: HomeAssistant) -> set[str]:
-    entry = bermuda_entry(hass)
-    if entry is None:
-        return set()
-    return {str(a).upper() for a in entry.options.get(BERMUDA_DEVICES) or []}
-
-
-def nearby(hass: HomeAssistant) -> dict[str, Any]:
-    """Nearby devices heard by Home Assistant's Bluetooth scanners."""
+    `tracked`: target values already followed by BLE Radar.
+    """
     result: dict[str, Any] = {
         "bluetooth": "bluetooth" in hass.config.components,
-        "bermuda": bermuda_entry(hass) is not None,
         "devices": [],
         "private": 0,
     }
@@ -179,7 +191,7 @@ def nearby(hass: HomeAssistant) -> dict[str, Any]:
         )
         for info in _service_infos(hass)
     ]
-    result.update(classify(adverts, bermuda_tracked(hass)))
+    result.update(classify(adverts, tracked, tracked))
     return result
 
 
@@ -189,14 +201,6 @@ def _service_infos(hass: HomeAssistant) -> list[Any]:
     from homeassistant.components import bluetooth
 
     return list(bluetooth.async_discovered_service_info(hass, connectable=False))
-
-
-class TrackError(Exception):
-    """Cannot start tracking; ``code`` is shown translated by the page."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
 
 
 def normalize_irk(irk: str) -> str | None:
@@ -215,23 +219,3 @@ def normalize_irk(irk: str) -> str | None:
         except binascii.Error:
             return None
     return raw.hex() if len(raw) == 16 else None
-
-
-async def private_ble_add(hass: HomeAssistant, irk: str) -> str:
-    """Create a Private BLE Device entry for the IRK; returns its title.
-
-    Bermuda tracks Private BLE Devices by itself.
-    """
-    if (key := normalize_irk(irk)) is None:
-        raise TrackError("irk_not_valid")
-    result = await hass.config_entries.flow.async_init(
-        PRIVATE_BLE_DOMAIN, context={"source": SOURCE_USER}, data={"irk": key}
-    )
-    if result["type"] == FlowResultType.CREATE_ENTRY:
-        return result["title"]
-    if result["type"] == FlowResultType.ABORT:
-        raise TrackError(result["reason"])
-    # form shown again: an error on the IRK (not valid / not seen nearby)
-    hass.config_entries.flow.async_abort(result["flow_id"])
-    errors = result.get("errors") or {}
-    raise TrackError(next(iter(errors.values()), "unknown"))

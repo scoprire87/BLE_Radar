@@ -21,6 +21,10 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ATTENUATION,
+    CONF_REF_POWER,
+    DEFAULT_ATTENUATION,
+    DEFAULT_REF_POWER,
     CONF_CONFIRMATION_SECONDS,
     CONF_MAP_SCALE,
     CONF_MAX_DISTANCE,
@@ -59,6 +63,8 @@ ADVANCED_DEFAULTS: dict[str, Any] = {
     CONF_MAX_DISTANCE: DEFAULT_MAX_DISTANCE,
     CONF_TOP_K: DEFAULT_TOP_K,
     CONF_MIN_COMMON_PROXIES: DEFAULT_MIN_COMMON_PROXIES,
+    CONF_REF_POWER: DEFAULT_REF_POWER,
+    CONF_ATTENUATION: DEFAULT_ATTENUATION,
 }
 
 _INT_OPTIONS = {
@@ -92,6 +98,8 @@ OPTIONS_SCHEMA = vol.Schema(
                     vol.Required(CONF_MAX_DISTANCE): _number(1, 100, 0.5, "m"),
                     vol.Required(CONF_TOP_K): _number(1, 10, 1),
                     vol.Required(CONF_MIN_COMMON_PROXIES): _number(1, 10, 1),
+                    vol.Optional(CONF_REF_POWER): _number(-100, -20, 1, "dBm"),
+                    vol.Optional(CONF_ATTENUATION): _number(1, 6, 0.1),
                 }
             ),
             {"collapsed": True},
