@@ -139,6 +139,8 @@ def fit(found: list[Observation]) -> SignalModel | None:
         model = _fit_once(data)
         if model is None:
             return None
+        # proxies heard at too few points are left out of the model
+        data = [o for o in data if o.proxy in model.proxies]
         residuals = [_residual(model, o) for o in data]
         spread = statistics.median(abs(r) for r in residuals) * 1.4826 or 1.0
         kept = [o for o, r in zip(data, residuals, strict=True) if abs(r) <= 2.5 * spread + 1.0]

@@ -97,7 +97,10 @@ class MapStore:
 
     async def async_save(self) -> None:
         if self.before_save is not None:
-            self.before_save()
+            try:
+                self.before_save()
+            except Exception:  # never lose the map because of the calibration
+                _LOGGER.exception("Updating the signal calibration failed")
         await self._store.async_save(self.data)
         self.version += 1
         async_dispatcher_send(self.hass, SIGNAL_MAP_UPDATED)
