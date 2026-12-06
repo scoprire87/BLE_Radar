@@ -292,3 +292,29 @@ async def test_proxy_names_like_shelly(hass):
 
 async def _noop():
     return None
+
+
+async def test_bermuda_calibration_taken_over(hass):
+    """The engine starts with the reference power and offsets set in Bermuda."""
+    MockConfigEntry(
+        domain="bermuda",
+        options={"ref_power": -74.0, "attenuation": 2.5, "rssi_offsets": {"cc:8d:a2:63:89:a4": 6, "x": 0}},
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=3, title="BLE Radar",
+        options={"trackers": [], "ref_power": -55.0, "attenuation": 3.0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.options["ref_power"] == -74.0 and entry.options["attenuation"] == 2.5
+    assert entry.options["rssi_offsets"] == {"cc:8d:a2:63:89:a4": 6.0}
+    settings = hass.data[DOMAIN]["hub"].settings
+    assert settings.ref_power == -74.0
+    # Shelly: Bermuda's offset is keyed by the Wi-Fi MAC, the scanner uses the Bluetooth one
+    assert settings.offset("CC:8D:A2:63:89:A6") == 6.0 and settings.offset("11:22:33:44:55:66") == 0.0
+
+    # taken once: later changes in BLE Radar's options stay
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "ref_power": -70.0})
+    await hass.async_block_till_done()
+    assert entry.options["ref_power"] == -70.0
