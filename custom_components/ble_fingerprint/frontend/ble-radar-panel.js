@@ -955,16 +955,17 @@ class BleRadarPanel extends HTMLElement {
     body.innerHTML = `
       <div class="card">
         <h3>${t("devices.tracked")}</h3>
-        ${trackers.length ? `<table><tr><th>${t("col.name")}</th><th>${t("col.device")}</th><th>${t("col.sensors")}</th><th>${t("col.calibration")}</th><th>${t("col.keep_last")}</th><th>${t("col.entity")}</th><th></th></tr>
+        ${trackers.length ? `<table><tr><th>${t("col.name")}</th><th>${t("col.device")}</th><th>${t("col.sensors")}</th><th>${t("col.calibration")}</th><th>${t("col.entity")}</th><th></th></tr>
           ${trackers.map((tr, i) => `<tr>
-            <td><input data-name="${i}" value="${escapeHtml(tr.name)}"></td>
+            <td><input data-name="${i}" value="${escapeHtml(tr.name)}">
+              <label class="keep small" title="${t("devices.keep_last_hint")}">
+                <input type="checkbox" data-keep="${i}" ${tr.keep_last ? "checked" : ""}> ${t("col.keep_last")}</label></td>
             <td>${tr.target ? `${t(`target.${tr.target.kind}`)}<div class="muted small">${escapeHtml(targetText(tr.target))}</div>`
               : `${escapeHtml(deviceName(tr.device_id))}${tr.device_id ? `<div><button class="small" data-convert="${i}">${t("devices.convert")}</button></div>` : ""}`}</td>
             <td>${tr.target ? t("devices.engine") : tr.proxy_sensors.length}</td>
             <td class="small">${tr.own_points
               ? t("devices.calibration", { points: tr.own_points, factor: (tr.distance_factor ?? 1).toFixed(2) })
               : t("devices.calibration_shared")}</td>
-            <td><input type="checkbox" data-keep="${i}" ${tr.keep_last ? "checked" : ""} title="${t("devices.keep_last_hint")}"></td>
             <td class="muted">${escapeHtml(tr.entity_id || "—")}</td>
             <td><button data-remove="${i}" class="danger">${t("devices.remove")}</button></td></tr>`).join("")}</table>
           <div class="row"><button data-action="save-names">${t("devices.save_names")}</button></div>`
@@ -1254,6 +1255,9 @@ const PANEL_STYLE = `
   /* reserved space: the map does not move while drawing */
   #draft-actions { min-height: 40px; }
   table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  /* narrow screens: wide tables scroll inside the card instead of the page */
+  .card table { display: block; overflow-x: auto; }
+  label.keep { display: flex; align-items: center; gap: 4px; margin-top: 4px; white-space: nowrap; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color, #eee); }
   td.actions { text-align: right; white-space: nowrap; }
   .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
