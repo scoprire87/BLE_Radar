@@ -21,7 +21,7 @@ from __future__ import annotations
 import binascii
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 import re
 import statistics
@@ -392,6 +392,20 @@ def _scanner_name(hass: HomeAssistant, source: str) -> str | None:
 class DistanceSettings:
     ref_power: float = DEFAULT_REF_POWER
     attenuation: float = DEFAULT_ATTENUATION
+    # dB added to the RSSI of a scanner (calibrated in Bermuda), by address
+    rssi_offsets: dict[str, float] = field(default_factory=dict)
+
+    def offset(self, source: str) -> float:
+        """Offset of a scanner: its address, else the closest nearby MAC."""
+        if not self.rssi_offsets:
+            return 0.0
+        source = source.lower()
+        if source in self.rssi_offsets:
+            return self.rssi_offsets[source]
+        for address in sorted(_mac_neighbours(source), key=lambda a: _mac_delta(a, source)):
+            if address in self.rssi_offsets:
+                return self.rssi_offsets[address]
+        return 0.0
 
 
 class TargetTracker:
@@ -442,6 +456,7 @@ class TargetTracker:
         distances: dict[str, float] = {}
         for source, rssi in self._window.medians(now).items():
             name = self.hub.names.name(source)
+            rssi += settings.offset(source)
             distance = round(rssi_to_metres(rssi, settings.ref_power, settings.attenuation), 2)
             if name not in distances or distance < distances[name]:
                 distances[name] = distance
@@ -517,3 +532,29 @@ def get_hub(hass: HomeAssistant) -> Hub:
     if (hub := data.get("hub")) is None:
         hub = data["hub"] = Hub(hass)
     return hub
+
+
+def bermuda_distance_settings(hass: HomeAssistant) -> dict[str, Any] | None:
+    """Reference power, attenuation and RSSI offsets calibrated in Bermuda."""
+    entry = next(iter(hass.config_entries.async_entries("bermuda")), None)
+    if entry is None:
+        return None
+    options = entry.options
+    result: dict[str, Any] = {}
+    try:
+        if options.get("ref_power") is not None:
+            result["ref_power"] = float(options["ref_power"])
+        if options.get("attenuation"):
+            result["attenuation"] = float(options["attenuation"])
+    except (TypeError, ValueError):
+        return None
+    offsets = {}
+    for address, value in (options.get("rssi_offsets") or {}).items():
+        try:
+            if float(value):
+                offsets[str(address).lower()] = float(value)
+        except (TypeError, ValueError):
+            continue
+    if offsets:
+        result["rssi_offsets"] = offsets
+    return result or None

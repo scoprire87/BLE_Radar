@@ -28,6 +28,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CONF_ATTENUATION,
     CONF_REF_POWER,
+    CONF_RSSI_OFFSETS,
     DEFAULT_ATTENUATION,
     DEFAULT_REF_POWER,
     CONF_DEVICE,
@@ -410,11 +411,28 @@ def get_trackers(entry: ConfigEntry) -> list[dict[str, Any]]:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Crea un sensore di posizione per ogni dispositivo tracciato."""
     # pylint: disable-next=import-outside-toplevel
-    from .tracking import get_hub
+    from .tracking import bermuda_distance_settings, get_hub
 
+    if CONF_RSSI_OFFSETS not in entry.options and (
+        calibrated := bermuda_distance_settings(hass)
+    ):
+        # first start of the engine next to Bermuda: keep its calibration
+        # (saved in BLE Radar's options, so it stays without Bermuda); values
+        # already changed in BLE Radar's options win
+        options = {**entry.options, CONF_RSSI_OFFSETS: calibrated.get("rssi_offsets", {})}
+        for key, default in (
+            (CONF_REF_POWER, DEFAULT_REF_POWER),
+            (CONF_ATTENUATION, DEFAULT_ATTENUATION),
+        ):
+            if key in calibrated and float(entry.options.get(key, default)) == default:
+                options[key] = calibrated[key]
+        hass.config_entries.async_update_entry(entry, options=options)
     settings = get_hub(hass).settings
     settings.ref_power = float(entry.options.get(CONF_REF_POWER, DEFAULT_REF_POWER))
     settings.attenuation = float(entry.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)) or DEFAULT_ATTENUATION
+    settings.rssi_offsets = {
+        str(k).lower(): float(v) for k, v in (entry.options.get(CONF_RSSI_OFFSETS) or {}).items()
+    }
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
 

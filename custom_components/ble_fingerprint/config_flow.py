@@ -23,6 +23,7 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_ATTENUATION,
     CONF_REF_POWER,
+    CONF_RSSI_OFFSETS,
     DEFAULT_ATTENUATION,
     DEFAULT_REF_POWER,
     CONF_CONFIRMATION_SECONDS,
@@ -148,6 +149,8 @@ class BLEFingerprintOptionsFlow(OptionsFlow):
             advanced = user_input.get(SECTION_ADVANCED) or {}
             # i dispositivi tracciati si gestiscono dalla pagina laterale
             options: dict[str, Any] = {CONF_TRACKERS: current.get(CONF_TRACKERS) or []}
+            if CONF_RSSI_OFFSETS in current:
+                options[CONF_RSSI_OFFSETS] = current[CONF_RSSI_OFFSETS]
             for key, default in {**BASIC_DEFAULTS, **ADVANCED_DEFAULTS}.items():
                 value = user_input.get(key, advanced.get(key, default))
                 if isinstance(default, bool):

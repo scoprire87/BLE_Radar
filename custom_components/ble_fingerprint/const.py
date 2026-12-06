@@ -39,6 +39,8 @@ CONF_MAP_SCALE = "map_scale"
 # log-distance model of BLE Radar's engine
 CONF_REF_POWER = "ref_power"
 CONF_ATTENUATION = "attenuation"
+# dB added to the RSSI of each scanner, by address (taken from Bermuda)
+CONF_RSSI_OFFSETS = "rssi_offsets"
 DEFAULT_REF_POWER = -55.0
 DEFAULT_ATTENUATION = 3.0
 # sezione comprimibile delle opzioni avanzate
