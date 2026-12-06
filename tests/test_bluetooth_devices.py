@@ -12,6 +12,7 @@ from custom_components.ble_fingerprint.bluetooth_devices import (
     Advert,
     classify,
     ibeacon_id,
+    is_changing_address,
     normalize_irk,
 )
 from custom_components.ble_fingerprint.const import DOMAIN
@@ -46,20 +47,35 @@ def test_classify_nearby():
             # phones with private addresses: only counted
             _advert("4F:12:34:56:78:9A", data={0x004C: b"\x10\x05"}),
             _advert("71:12:34:56:78:9A"),
+            # random non-resolvable addresses change too: not "fixed"
+            _advert("33:44:EA:02:75:CE", rssi=-50),
+            _advert("11:BE:CD:34:E3:52", rssi=-50),
+            # a public address starting with the same bits stays fixed
+            _advert("08:0B:E7:69:38:F2", rssi=-90),
             # not heard for a while
             _advert("C0:00:00:00:00:02", age=900),
         ],
         tracked={"D0:00:00:00:00:01"},
     )
     devices = result["devices"]
-    assert [d["id"] for d in devices] == [BEACON_ID, "C4:30:18:AA:BB:CC", "D0:00:00:00:00:01"]
+    assert [d["id"] for d in devices] == [
+        BEACON_ID, "C4:30:18:AA:BB:CC", "08:0B:E7:69:38:F2", "D0:00:00:00:00:01"
+    ]
     assert devices[0]["kind"] == "ibeacon" and devices[0]["rssi"] == -55
     assert devices[1] == {
         "kind": "address", "id": "C4:30:18:AA:BB:CC", "name": "Buds",
         "detail": "C4:30:18:AA:BB:CC · Samsung", "rssi": -70, "age": 5, "tracked": False,
     }
-    assert devices[2]["tracked"] is True
-    assert result["private"] == 2
+    assert devices[3]["tracked"] is True
+    assert result["private"] == 4
+
+
+def test_changing_addresses():
+    assert is_changing_address("46:16:6E:C0:DB:48")  # resolvable private
+    assert is_changing_address("2B:88:FA:9B:8F:ED")  # random non-resolvable
+    assert not is_changing_address("10:06:48:A5:3E:14")  # public
+    assert not is_changing_address("D9:FF:24:8E:F8:89")  # random static
+    assert not is_changing_address("B0:C7:DE:40:E3:C0")
 
 
 def test_normalize_irk():

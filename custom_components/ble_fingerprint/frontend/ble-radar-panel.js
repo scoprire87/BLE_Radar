@@ -1072,36 +1072,47 @@ class BleRadarPanel extends HTMLElement {
   _renderBluetoothCard() {
     const t = this._t;
     const scan = this._scan;
-    let list = "";
-    if (scan?.busy) {
-      list = `<div class="muted">${t("bt.scanning")}</div>`;
-    } else if (scan && !scan.result.bluetooth) {
-      list = `<div class="empty">${t("bt.no_bluetooth")}</div>`;
-    } else if (scan) {
-      const r = scan.result;
-      list = `
-        ${r.devices.length ? `<table><tr><th>${t("col.name")}</th><th>${t("bt.type")}</th><th>${t("bt.signal")}</th><th>${t("bt.to_add")}</th></tr>
-          ${r.devices.map((d, i) => `<tr>
-            <td>${escapeHtml(d.name)}<div class="muted small">${escapeHtml(d.detail)}</div></td>
-            <td>${t(`bt.kind.${d.kind}`)}</td>
-            <td title="${d.rssi} dBm">${signalBars(d.rssi)}</td>
-            <td>${d.tracked ? `<span class="muted">${t("bt.tracked_radar")}</span>`
-              : `<button data-track="${i}" class="primary">${t("bt.track")}</button>`}
-              ${d.kind === "pattern" ? `<div class="muted small">${t("bt.addresses", { count: d.addresses })}</div>` : ""}</td></tr>`).join("")}</table>`
-          : `<div class="empty">${t("bt.none")}</div>`}
-        ${r.private ? `<p class="hint">${t("bt.private", { count: r.private })}</p>` : ""}`;
-    }
+    const result = scan && !scan.busy ? scan.result : null;
+    const devices = result?.devices || [];
+    // one table per way of tracking: fixed address (and iBeacon), manufacturer data
+    const table = (kinds, emptyKey) => {
+      if (!scan) return `<div class="muted">${t("bt.search_first")}</div>`;
+      if (scan.busy) return `<div class="muted">${t("bt.scanning")}</div>`;
+      if (!result.bluetooth) return `<div class="empty">${t("bt.no_bluetooth")}</div>`;
+      const rows = devices.map((d, i) => [d, i]).filter(([d]) => kinds.includes(d.kind));
+      if (!rows.length) return `<div class="empty">${t(emptyKey)}</div>`;
+      return `<table><tr><th>${t("col.name")}</th><th>${t("bt.signal")}</th><th>${t("bt.to_add")}</th></tr>
+        ${rows.map(([d, i]) => `<tr>
+          <td>${escapeHtml(d.name)}<div class="muted small">${d.kind === "ibeacon" ? `${t("bt.kind.ibeacon")} · ` : ""}${escapeHtml(d.detail)}</div>
+            ${d.kind === "pattern" ? `<div class="muted small">${t(d.addresses > 1 ? "bt.addresses" : "bt.one_address", { count: d.addresses })}</div>` : ""}</td>
+          <td title="${d.rssi} dBm">${signalBars(d.rssi)}</td>
+          <td>${d.tracked ? `<span class="muted">${t("bt.tracked_radar")}</span>`
+            : `<button data-track="${i}" class="primary">${t("bt.track")}</button>`}</td></tr>`).join("")}</table>`;
+    };
     return `
       <div class="card">
         <h3>${t("bt.title")}</h3>
         <p class="hint">${t("bt.intro")}</p>
         <div class="row"><button data-action="scan" class="primary">${t(scan ? "bt.rescan" : "bt.scan")}</button></div>
-        ${list}
+
         <h4>${t("bt.irk_title")}</h4>
         <p class="hint">${t("bt.irk_hint")}</p>
+        ${result?.private ? `<p class="hint">${t("bt.private", { count: result.private })}</p>` : ""}
         <div class="row">
-          <input id="irk" placeholder="${t("bt.irk_placeholder")}" autocomplete="off" spellcheck="false">
+          <input id="irk" class="mono" placeholder="${t("bt.irk_placeholder")}" autocomplete="off" spellcheck="false">
           <button data-action="add-irk">${t("bt.irk_add")}</button>
+        </div>
+
+        <h4>${t("bt.fixed_title")}</h4>
+        <p class="hint">${t("bt.fixed_hint")}</p>
+        ${table(["ibeacon", "address"], "bt.none_fixed")}
+
+        <h4>${t("bt.pattern_title")}</h4>
+        <p class="hint">${t("bt.pattern_hint")}</p>
+        ${table(["pattern"], "bt.none_pattern")}
+        <div class="row">
+          <input id="pattern" class="mono" placeholder="${t("bt.pattern_placeholder")}" autocomplete="off" spellcheck="false">
+          <button data-action="add-pattern">${t("bt.pattern_add")}</button>
         </div>
       </div>`;
   }
@@ -1115,6 +1126,17 @@ class BleRadarPanel extends HTMLElement {
     body.querySelector("[data-action=add-irk]")?.addEventListener("click", () => {
       const irk = body.querySelector("#irk").value.trim();
       if (irk) this._trackTarget("irk", irk, "");
+    });
+    body.querySelector("[data-action=add-pattern]")?.addEventListener("click", () => {
+      const text = body.querySelector("#pattern").value.trim();
+      if (!text) return;
+      const value = parsePattern(text);
+      if (!value) {
+        this._message = { error: true, text: this._t("bt.pattern_invalid") };
+        this._render();
+        return;
+      }
+      this._trackTarget("pattern", value, "");
     });
   }
 
@@ -1163,6 +1185,16 @@ class BleRadarPanel extends HTMLElement {
     setTimeout(() => this._load(), 1500);
     this._render();
   }
+}
+
+// "1727:0803…", "0x1727 0803…" or "0x1727 · 08 03 …" → "1727:0803…" (null if not valid)
+function parsePattern(text) {
+  const match = text.toLowerCase().replace(/0x/g, "")
+    .match(/^([0-9a-f]{1,4})\s*[:·,;\s-]\s*([0-9a-f][0-9a-f\s:-]*)$/);
+  if (!match) return null;
+  const data = match[2].replace(/[\s:-]/g, "");
+  if (data.length < 2 || data.length > 62 || data.length % 2) return null;
+  return `${match[1].padStart(4, "0")}:${data}`;
 }
 
 // Short text of a target (the IRK is a secret: only its first digits)
@@ -1280,6 +1312,7 @@ const PANEL_STYLE = `
   label.file input { display: none; }
   .muted, .hint { color: var(--secondary-text-color); font-size: 13px; }
   .small { font-size: 12px; }
+  td .small { overflow-wrap: anywhere; }
   ul.checks { list-style: none; padding: 0; margin: 8px 0; }
   ul.checks li { margin: 2px 0; }
   ul.checks li.ok { color: var(--success-color, #2e7d32); }
@@ -1298,7 +1331,7 @@ const PANEL_STYLE = `
   .proxies-list { flex-wrap: wrap; gap: 6px; }
   .bars { letter-spacing: -2px; color: var(--primary-color); white-space: nowrap; }
   h4 { margin: 16px 0 4px; }
-  #irk { flex: 1; min-width: 220px; font-family: monospace; }
+  #irk, #pattern { flex: 1; min-width: 220px; font-family: monospace; }
   .message { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; background: rgba(3,169,244,0.12); }
   .message.error { background: rgba(219,68,55,0.15); }
   .tools { margin-top: 0; }

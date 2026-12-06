@@ -91,11 +91,15 @@ def test_classify_manufacturer_data():
         Advert("5A:00:00:00:00:01", None, -60, 5, {0x0075: b"\x01\x02"}),
         Advert("6B:00:00:00:00:02", None, -61, 5, {0x004C: b"\x10\x05"}),
     ]
+    # data seen with more addresses first, also data seen with one address only
+    assert [d["id"] for d in classify(adverts, set())["devices"]] == [PATTERN, "0075:0102"]
     result = classify(adverts, set(), {PATTERN})
-    [buds] = result["devices"]
+    other, buds = result["devices"]  # already tracked: last
     assert buds["kind"] == "pattern" and buds["id"] == PATTERN and buds["name"] == "Redmi Buds 6 Play"
     assert buds["addresses"] == 2 and buds["tracked"] is True
-    assert result["private"] == 2
+    assert other["id"] == "0075:0102" and other["addresses"] == 1 and other["tracked"] is False
+    # only the Apple device is left: it needs an IRK
+    assert result["private"] == 1
 
 
 async def test_proxy_names(hass):

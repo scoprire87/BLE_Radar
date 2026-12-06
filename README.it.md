@@ -57,18 +57,23 @@ Tutto si configura dalla pagina nella barra laterale (solo per gli amministrator
 ### 1. Dispositivi
 
 In **Trova dispositivi Bluetooth** avvicina il dispositivo a un proxy e seleziona
-**Cerca dispositivi vicini**: i più vicini sono in alto. **Traccia** lo aggiunge con un
-nome e BLE Radar lo segue da solo. Per ogni dispositivo tracciato nasce un sensore di
+**Cerca dispositivi vicini**: i dispositivi sono elencati in tre gruppi, secondo come
+possono essere seguiti, i più vicini in alto. **Traccia** ne aggiunge uno con un nome e
+BLE Radar lo segue da solo. Per ogni dispositivo tracciato nasce un sensore di
 posizione.
 
 - **iBeacon**: un identificativo fisso, qualunque MAC usi. **Telefoni Android**: attiva
   il sensore *BLE Transmitter* dell'app Home Assistant (Impostazioni → App companion →
   Gestisci sensori) e il telefono compare qui.
-- **Indirizzo fisso**: tag, orologi, braccialetti.
+- **Indirizzo fisso**: tag, orologi, braccialetti (elencati insieme agli iBeacon). Gli
+  indirizzi casuali che cambiano (beacon di PC e telefoni) non compaiono qui.
 - **Dati del produttore**: dispositivi che cambiano indirizzo ogni pochi minuti ma
   inviano sempre gli stessi dati del produttore (ad esempio cuffie con Google Fast
-  Pair), elencati quando gli stessi dati arrivano da due o più indirizzi. Le cuffie si
-  sentono solo fuori dalla custodia.
+  Pair). In alto i dati arrivati da due o più indirizzi: più indirizzi, più è sicuro che
+  sia lo stesso dispositivo. Un dispositivo che non è nell'elenco si aggiunge incollando
+  id del produttore e dati, come li mostra un'app come nRF Connect (es.
+  `0x1727 080302509BB581493E10`). Le cuffie di solito si sentono solo con la custodia
+  aperta e quando non sono connesse a un'app del genere.
 - **Telefoni con indirizzo privato** (iPhone, Android senza il trasmettitore dell'app)
   cambiano MAC ogni pochi minuti: incolla l'**IRK** del telefono e BLE Radar ne
   riconosce gli indirizzi. L'IRK non si legge via radio: viene da un dispositivo

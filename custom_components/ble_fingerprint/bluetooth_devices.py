@@ -9,6 +9,9 @@
   same manufacturer data (some earbuds).
 * **Phones with a private address** (iPhone, most Android phones) change MAC
   every few minutes: they can only be followed with their IRK.
+
+Random non-resolvable addresses (beacons of PCs, phones, ...) also change, so
+they are not offered as fixed addresses.
 """
 from __future__ import annotations
 
@@ -81,6 +84,20 @@ def is_private_address(address: str) -> bool:
         return False
 
 
+def is_changing_address(address: str) -> bool:
+    """Address that changes: resolvable private, or random non-resolvable.
+
+    A non-resolvable random address has the two top bits 00. A public (OUI)
+    address can start the same way, but never has the "locally administered"
+    or "group" bit set: with one of them set it is surely random.
+    """
+    try:
+        first = int(address[:2], 16)
+    except ValueError:
+        return False
+    return first >> 6 == 0b01 or (first >> 6 == 0b00 and bool(first & 0b11))
+
+
 def pattern_id(manufacturer_id: int, data: bytes) -> str:
     return f"{manufacturer_id:04x}:{data.hex()}"
 
@@ -90,13 +107,14 @@ def classify(
 ) -> dict[str, Any]:
     """Nearby devices that can be tracked, closest first.
 
-    Devices with a private address change MAC within minutes: they need an
-    IRK, unless they always send the same manufacturer data. Such data seen
-    with two or more addresses (or with a device name) is offered as a
-    "pattern"; the other private devices are only counted.
+    Devices with a changing address need an IRK, unless they always send the
+    same manufacturer data: such data is offered as a "pattern" (the more
+    addresses it was seen with, the surer it does not change); the other
+    devices with a changing address are only counted.
     """
     found: dict[str, dict[str, Any]] = {}
-    private = 0
+    private: set[str] = set()
+    covered: set[str] = set()  # changing addresses offered as a pattern
     # manufacturer data of private addresses: addresses, best advert
     patterns: dict[tuple[int, bytes], tuple[set[str], Advert]] = {}
     for advert in adverts:
@@ -116,8 +134,8 @@ def classify(
                 "name": advert.name or "iBeacon",
                 "detail": f"{uuid} · {major} / {minor}",
             }
-        elif is_private_address(address):
-            private += 1
+        elif is_changing_address(address):
+            private.add(address)
             for manufacturer_id, data in advert.manufacturer_data.items():
                 if manufacturer_id == APPLE or not data:
                     continue  # Apple's data changes with the address
@@ -139,8 +157,6 @@ def classify(
         if key not in found or advert.rssi > found[key]["rssi"]:
             found[key] = item
     for (manufacturer_id, data), (addresses, best) in patterns.items():
-        if len(addresses) < 2 and not best.name:
-            continue
         key = pattern_id(manufacturer_id, data)
         manufacturer = MANUFACTURERS.get(manufacturer_id, f"0x{manufacturer_id:04X}")
         found[key] = {
@@ -155,12 +171,14 @@ def classify(
             "age": round(best.age),
             "tracked": key in (tracked_patterns or set()),
         }
-        private -= len(addresses)
+        covered |= addresses
     devices = sorted(
         found.values(),
-        key=lambda d: (d["tracked"], d["kind"] != KIND_IBEACON, -d["rssi"]),
+        key=lambda d: (
+            d["tracked"], d["kind"] != KIND_IBEACON, -d.get("addresses", 1), -d["rssi"]
+        ),
     )
-    return {"devices": devices, "private": max(0, private)}
+    return {"devices": devices, "private": len(private - covered)}
 
 
 # ---------------------------------------------------------------------------

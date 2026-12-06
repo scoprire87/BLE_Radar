@@ -59,17 +59,22 @@ Everything is set up from the sidebar page (administrators only).
 ### 1. Devices
 
 In **Find Bluetooth devices**, bring the device next to a proxy and select **Search
-nearby devices**: the closest devices are at the top. **Track** adds it with a name, and
-BLE Radar follows it by itself. Each tracked device gets a position sensor.
+nearby devices**: the devices are listed in three groups, by how they can be followed,
+closest first. **Track** adds one with a name, and BLE Radar follows it by itself. Each
+tracked device gets a position sensor.
 
 - **iBeacon**: a fixed identifier, whatever MAC is used. **Android phones**: turn on the
   *BLE Transmitter* sensor of the Home Assistant app (Settings → Companion app → Manage
   sensors) and the phone shows up here.
-- **Fixed address**: tags, watches, bands.
+- **Fixed address**: tags, watches, bands (listed together with the iBeacons). Random
+  addresses that change (beacons of PCs and phones) are not listed here.
 - **Manufacturer data**: devices that change address every few minutes but always send
-  the same manufacturer data (for example earbuds with Google Fast Pair), listed when
-  the same data comes from two or more addresses. Earbuds are only heard out of their
-  case.
+  the same manufacturer data (for example earbuds with Google Fast Pair). Data that came
+  from two or more addresses is listed first: the more addresses, the surer it is the
+  same device. A device not in the list can be added by pasting its manufacturer id and
+  data, as shown by an app like nRF Connect (e.g. `0x1727 080302509BB581493E10`).
+  Earbuds are usually heard only with the case open and while not connected to such an
+  app.
 - **Phones with a private address** (iPhone, Android without the app transmitter) change
   MAC every few minutes: paste the phone's **IRK** and BLE Radar recognises its
   addresses. The IRK can't be read over the air; it comes from a device the phone is
