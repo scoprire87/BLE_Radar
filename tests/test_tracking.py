@@ -55,6 +55,24 @@ def test_targets():
     assert Target.from_tracker(old) == Target("pattern", PATTERN)
 
 
+def test_pattern_with_only_the_start_of_the_data():
+    # the earbuds keep only the first bytes of their data
+    target = Target.parse("pattern", "1727:080302*")
+    assert target is not None and target.value == "1727:080302*"
+    matcher = Matcher(target)
+    assert matcher.matches("41:97:11:1B:C9:D5", {MID: BUDS})
+    assert matcher.matches("57:5A:4D:D9:54:74", {MID: bytes.fromhex("08030200000000000000")})
+    assert not matcher.matches("57:5A:4D:D9:54:74", {MID: bytes.fromhex("0803")})
+    assert not matcher.matches("57:5A:4D:D9:54:74", {0x0075: BUDS})
+    # the exact data does not match other data
+    assert not Matcher(Target.parse("pattern", PATTERN)).matches(
+        "57:5A:4D:D9:54:74", {MID: bytes.fromhex("08030200000000000000")}
+    )
+    assert Target.parse("pattern", "1727:*") is None
+    found = classify([Advert("57:5A:4D:D9:54:74", None, -60, 5, {MID: BUDS})], set(), {"1727:080302*"})
+    assert found["devices"][0]["tracked"] is True
+
+
 def test_matchers():
     assert Matcher(Target.parse("address", CUCINA)).matches(CUCINA.lower(), {})
     beacon = bytes([0x02, 0x15]) + bytes.fromhex("fda50693a4e24fb1afcfc6eb07647825") + b"\x00\x64\x00\x01\xc5"

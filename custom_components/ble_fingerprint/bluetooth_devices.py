@@ -102,6 +102,13 @@ def pattern_id(manufacturer_id: int, data: bytes) -> str:
     return f"{manufacturer_id:04x}:{data.hex()}"
 
 
+def _pattern_tracked(key: str, tracked: set[str]) -> bool:
+    """Data already followed, also by a target with only its start ("...*")."""
+    return key in tracked or any(
+        t.endswith("*") and key.startswith(t[:-1]) for t in tracked
+    )
+
+
 def classify(
     adverts: list[Advert], tracked: set[str], tracked_patterns: set[str] | None = None
 ) -> dict[str, Any]:
@@ -169,7 +176,7 @@ def classify(
             "addresses": len(addresses),
             "rssi": best.rssi,
             "age": round(best.age),
-            "tracked": key in (tracked_patterns or set()),
+            "tracked": _pattern_tracked(key, tracked_patterns or set()),
         }
         covered |= addresses
     devices = sorted(
