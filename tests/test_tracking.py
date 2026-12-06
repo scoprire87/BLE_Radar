@@ -193,6 +193,25 @@ async def test_engine_follows_rotating_addresses_and_keeps_last_position(hass, f
     assert state.attributes["stale"] is True and state.attributes["status"] == "no_distances"
 
 
+async def test_same_data_keeps_being_heard(hass, freezer):
+    """Home Assistant calls back only once while the data does not change."""
+    [handler] = await _setup(hass)
+    radio = Radio()
+    address = "41:97:11:1B:C9:D5"
+    await _advertise(hass, handler, radio, address, cucina=-55.0, salotto=-78.0)
+    assert hass.states.get(ENTITY).state == "Cucina"
+    # minutes later, no new callback, but the scanners keep hearing it: now
+    # closer to the living room
+    with patch("custom_components.ble_fingerprint.tracking._scanner_samples", side_effect=radio.samples):
+        for _ in range(12):
+            freezer.tick(timedelta(seconds=15))
+            radio.hear(address, **{CUCINA: -78.0, SALOTTO: -55.0})
+            async_fire_time_changed(hass, dt_util.utcnow())
+            await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert state.state == "Salotto" and state.attributes["stale"] is False
+
+
 async def test_phone_with_irk(hass, freezer):
     [handler] = await _setup(hass, IRK.hex(), "irk", keep_last=False)
     radio = Radio()
