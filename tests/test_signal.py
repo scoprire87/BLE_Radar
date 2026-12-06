@@ -51,6 +51,18 @@ def test_fit_recovers_the_model():
     assert SignalModel.from_dict(model.as_dict()).proxies.keys() == model.proxies.keys()
 
 
+def test_proxy_heard_at_few_points_is_left_out():
+    data = [
+        Observation("ale", proxy, TRUE[proxy] - 10 * N * math.log10(d), d)
+        for proxy in TRUE for d in (1, 2, 3, 5, 8)
+    ]
+    # a proxy heard at two points only: not enough for its signal at 1 m
+    data += [Observation("ale", "tenda", -70.0, 2.0), Observation("ale", "tenda", -80.0, 6.0)]
+    model = fit(data)
+    assert model is not None and "tenda" not in model.proxies
+    assert model.distance("tenda", "ale", -70.0) is None
+
+
 def _map(points):
     rooms = {"Casa": {}}
     for i, (x, y) in enumerate(points):
