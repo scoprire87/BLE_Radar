@@ -88,6 +88,10 @@ class MapStore:
 
     # --- salvataggio -----------------------------------------------------
 
+    async def async_save_quietly(self) -> None:
+        """Save without telling the sensors (nothing they use changed)."""
+        await self._store.async_save(self.data)
+
     async def async_save(self) -> None:
         await self._store.async_save(self.data)
         self.version += 1
