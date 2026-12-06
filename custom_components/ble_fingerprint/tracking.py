@@ -219,8 +219,37 @@ def bermuda_proxy_names(hass: HomeAssistant) -> dict[str, str]:
     return names
 
 
+def _mac_neighbours(address: str, spread: int = 3) -> set[str]:
+    """The address and the nearby ones (lower case).
+
+    A device has several MACs one after the other (Wi-Fi, Bluetooth, ...):
+    Shelly and ESPHome proxies scan with a Bluetooth MAC a few units away from
+    the Wi-Fi MAC used by their device and by Bermuda.
+    """
+    try:
+        value = int(address.replace(":", "").replace("-", ""), 16)
+    except ValueError:
+        return {address.lower()}
+    if value >> 48:
+        return {address.lower()}
+    result = set()
+    for delta in range(-spread, spread + 1):
+        raw = f"{(value + delta) & 0xFFFFFFFFFFFF:012x}"
+        result.add(":".join(raw[i:i + 2] for i in range(0, 12, 2)))
+    return result
+
+
+def _clean_name(name: str) -> str:
+    return _NAME_SUFFIX.sub("", name).strip()
+
+
 class ProxyNames:
-    """Name (map key) of each scanner, cached for a minute."""
+    """Name (map key) of each scanner.
+
+    The name is remembered in the map once found, so the recorded points and
+    the proxies placed by hand keep matching even if names or integrations
+    change later (for example after removing Bermuda).
+    """
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
@@ -234,29 +263,83 @@ class ProxyNames:
             self._cache.clear()
             self._bermuda = bermuda_proxy_names(self.hass)
             self._at = now
-        if (name := self._cache.get(source)) is None:
-            name = self._cache[source] = self._lookup(source)
+        if (name := self._cache.get(source)) is not None:
+            return name
+        stored = self._stored()
+        found, from_bermuda = self._lookup(source)
+        if source.lower() in stored and not from_bermuda:
+            name = stored[source.lower()]
+        else:
+            name = found
+            if stored.get(source.lower()) != name:
+                stored[source.lower()] = name
+                self._save()
+        self._cache[source] = name
         return name
 
-    def _lookup(self, source: str) -> str:
-        registry = dr.async_get(self.hass)
-        device = None
-        for kind in (dr.CONNECTION_BLUETOOTH, dr.CONNECTION_NETWORK_MAC):
-            for value in (source.upper(), source.lower()):
-                if device := registry.async_get_device(connections={(kind, value)}):
-                    break
-            if device:
-                break
-        addresses = {source.lower()}
-        if device is not None:
-            addresses.update(value.lower() for _, value in device.connections)
-        for address in addresses:
+    def _stored(self) -> dict[str, str]:
+        # pylint: disable-next=import-outside-toplevel
+        from .const import DOMAIN
+
+        map_store = self.hass.data.get(DOMAIN, {}).get("map")
+        if map_store is None:
+            return {}
+        return map_store.data.setdefault("proxy_names", {})
+
+    def _save(self) -> None:
+        # pylint: disable-next=import-outside-toplevel
+        from .const import DOMAIN
+
+        if (map_store := self.hass.data.get(DOMAIN, {}).get("map")) is not None:
+            self.hass.async_create_task(map_store.async_save_quietly())
+
+    def _lookup(self, source: str) -> tuple[str, bool]:
+        """(name, found through Bermuda's sensors).
+
+        Exact matches first (the scanner address, then the devices having it),
+        then the nearby MACs, closest first.
+        """
+        source = source.lower()
+        if source in self._bermuda:
+            return self._bermuda[source], True
+        name = self._from_address(source)
+        if name is not None:
+            return name
+        for address in sorted(_mac_neighbours(source) - {source}, key=lambda a: _mac_delta(a, source)):
             if address in self._bermuda:
-                return self._bermuda[address]
-        if device is not None and (device.name_by_user or device.name):
-            return slugify(device.name_by_user or device.name)
-        name = _scanner_name(self.hass, source) or source
-        return slugify(_NAME_SUFFIX.sub("", name)) or source.lower()
+                return self._bermuda[address], True
+            if (name := self._from_address(address)) is not None:
+                return name
+        name = _clean_name(_scanner_name(self.hass, source) or "")
+        return (slugify(name) if name else source), False
+
+    def _from_address(self, address: str) -> tuple[str, bool] | None:
+        """Name from the devices that have this address, if any."""
+        registry = dr.async_get(self.hass)
+        devices = {}
+        for kind in (dr.CONNECTION_BLUETOOTH, dr.CONNECTION_NETWORK_MAC):
+            for value in (address, address.upper()):
+                if device := registry.async_get_device(connections={(kind, value)}):
+                    devices[device.id] = device
+        if not devices:
+            return None
+        for device in devices.values():
+            for _, value in device.connections:
+                if value.lower() in self._bermuda:
+                    return self._bermuda[value.lower()], True
+        # the proxy's own device (Shelly, ESPHome) rather than the "Bluetooth"
+        # entry, whose name often ends with the MAC
+        for device in sorted(devices.values(), key=lambda d: "(" in (d.name or "")):
+            if name := _clean_name(device.name_by_user or device.name or ""):
+                return slugify(name), False
+        return None
+
+
+def _mac_delta(address: str, other: str) -> int:
+    try:
+        return abs(int(address.replace(":", ""), 16) - int(other.replace(":", ""), 16))
+    except ValueError:
+        return 1 << 48
 
 
 # ---------------------------------------------------------------------------

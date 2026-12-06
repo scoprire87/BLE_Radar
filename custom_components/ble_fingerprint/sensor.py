@@ -615,6 +615,8 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
             "method": method,
             "score": estimate.score,
             "proxies": len(current),
+            # distance (m) from each proxy, by the name used in the map
+            "distances": {proxy: round(value, 2) for proxy, value in sorted(current.items())},
             "status": "ok",
             "stale": False,
             "last_seen": dt_util.utcnow().replace(second=0, microsecond=0).isoformat(),
@@ -667,9 +669,16 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
     def _async_set_status(self, status: str, proxies: int) -> None:
         """Why there is no position (shown by the sidebar page)."""
         attrs = self._attr_extra_state_attributes or _empty_attributes()
-        if attrs.get("status") == status and attrs.get("proxies") == proxies:
+        if (
+            attrs.get("status") == status
+            and attrs.get("proxies") == proxies
+            and attrs.get("distances") == {p: round(v, 2) for p, v in sorted(self.current_distances.items())}
+        ):
             return
-        self._attr_extra_state_attributes = {**attrs, "status": status, "proxies": proxies}
+        self._attr_extra_state_attributes = {
+            **attrs, "status": status, "proxies": proxies,
+            "distances": {p: round(v, 2) for p, v in sorted(self.current_distances.items())},
+        }
         self.async_write_ha_state()
 
     @callback

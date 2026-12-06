@@ -254,3 +254,41 @@ async def test_save_and_convert_trackers(hass, hass_ws_client):
 
     resp = await ws("save_trackers", trackers=[{"name": "X", "target": {"kind": "irk", "value": "12"}}])
     assert resp["error"]["code"] == "invalid_target"
+
+
+async def test_proxy_names_like_shelly(hass):
+    """Shelly proxies scan with a Bluetooth MAC two units after their Wi-Fi MAC."""
+    from custom_components.ble_fingerprint.tracking import ProxyNames
+
+    entry = MockConfigEntry(domain="shelly")
+    entry.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    # the "Bluetooth" entry of the scanner, named with its MAC
+    registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_BLUETOOTH, "CC:8D:A2:63:89:A6")},
+        name="Cucina (CC:8D:A2:63:89:A6)",
+    )
+    # Bermuda's sensor of another proxy, keyed by its Wi-Fi MAC
+    er.async_get(hass).async_get_or_create(
+        "sensor", "bermuda", "phone_cc:8d:a2:41:72:28_range",
+        suggested_object_id="phone_distance_to_corridoio_1",
+    )
+    hass.data.setdefault(DOMAIN, {})["map"] = SimpleNamespace(data={}, async_save_quietly=_noop)
+    names = ProxyNames(hass)
+    with patch("custom_components.ble_fingerprint.tracking._scanner_name", return_value=None):
+        assert names.name("CC:8D:A2:63:89:A6") == "cucina"  # device name without the MAC
+        assert names.name("CC:8D:A2:41:72:2A") == "corridoio_1"  # Bermuda, Wi-Fi MAC nearby
+        assert names.name("11:22:33:44:55:66") == "11:22:33:44:55:66"
+    stored = hass.data[DOMAIN]["map"].data["proxy_names"]
+    assert stored["cc:8d:a2:41:72:2a"] == "corridoio_1"
+
+    # Bermuda removed: the remembered name stays
+    er.async_get(hass).async_remove("sensor.phone_distance_to_corridoio_1")
+    names = ProxyNames(hass)
+    with patch("custom_components.ble_fingerprint.tracking._scanner_name", return_value=None):
+        assert names.name("CC:8D:A2:41:72:2A") == "corridoio_1"
+
+
+async def _noop():
+    return None
