@@ -439,19 +439,27 @@ class TargetTracker:
 
     def refresh(self, now: float) -> None:
         for address, heard in list(self._addresses.items()):
+            # Home Assistant calls back only when the advertisement data
+            # changes: a device that keeps sending the same data is still
+            # heard as long as the scanners keep receiving it.
+            heard = max(heard, self._sample(address))
             if now - heard > STALE_SECONDS:
                 del self._addresses[address]
                 self._last = {k: v for k, v in self._last.items() if k[1] != address}
             else:
-                self._sample(address)
+                self._addresses[address] = heard
         self.publish(now)
 
-    def _sample(self, address: str) -> None:
+    def _sample(self, address: str) -> float:
+        """Add the new RSSI samples of `address`; time it was last heard."""
+        latest = float("-inf")
         for source, rssi, when in _scanner_samples(self.hub.hass, address):
+            latest = max(latest, when)
             if when <= self._last.get((source, address), float("-inf")):
                 continue  # this scanner has not heard it again
             self._last[(source, address)] = when
             self._window.add(source, rssi, when)
+        return latest
 
     def publish(self, now: float) -> None:
         settings = self.hub.settings
