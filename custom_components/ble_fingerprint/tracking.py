@@ -1,0 +1,436 @@
+"""BLE Radar's own tracking engine: distances from the Bluetooth proxies.
+
+BLE Radar listens to Home Assistant's Bluetooth scanners itself (no other
+integration needed) and recognises each tracked device by its *target*:
+
+* ``address``: a fixed MAC address (tags, watches, some bands);
+* ``ibeacon``: an iBeacon ``<uuid>_<major>_<minor>``, whatever MAC it uses
+  (for example the BLE Transmitter of the Home Assistant Android app);
+* ``irk``: a phone with a private address, resolved with its IRK;
+* ``pattern``: a device that always sends the same manufacturer data
+  (earbuds with Google Fast Pair, for example).
+
+For every advertisement of a tracked device the RSSI measured by each
+scanner is collected; the median over a short window is converted to a
+distance with the log-distance model. Each scanner gets the name of its
+device (``Kitchen proxy`` -> ``kitchen_proxy``), which is the key used by the
+map, the recorded points and the proxies placed by hand.
+"""
+from __future__ import annotations
+
+import binascii
+from collections import OrderedDict, deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
+import re
+import statistics
+import time
+from typing import Any
+
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import slugify
+
+from .bluetooth_devices import ibeacon_id, is_private_address, normalize_irk
+from .fingerprint import DISTANCE_TO_MARKER, proxy_key
+
+KIND_ADDRESS = "address"
+KIND_IBEACON = "ibeacon"
+KIND_IRK = "irk"
+KIND_PATTERN = "pattern"
+KINDS = (KIND_ADDRESS, KIND_IBEACON, KIND_IRK, KIND_PATTERN)
+
+# Log-distance model: RSSI at 1 m and environmental attenuation
+DEFAULT_REF_POWER = -55.0
+DEFAULT_ATTENUATION = 3.0
+
+# RSSI samples used for the median, and how long a scanner counts without news
+WINDOW_SECONDS = 20.0
+STALE_SECONDS = 30.0
+REFRESH_SECONDS = 5
+
+_MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+_IBEACON = re.compile(r"^[0-9A-F]{32}_\d+_\d+$")
+_PATTERN = re.compile(r"^([0-9a-f]{4}):((?:[0-9a-f]{2}){1,31})$")
+_RANGE_UNIQUE_ID = re.compile(r"([0-9a-f]{2}(?::[0-9a-f]{2}){5})_range$", re.IGNORECASE)
+_NAME_SUFFIX = re.compile(r"\s*\([0-9A-Fa-f:]{17}\)$")
+
+
+# ---------------------------------------------------------------------------
+# What identifies a tracked device
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Target:
+    """How a tracked device is recognised in the advertisements."""
+
+    kind: str
+    value: str  # MAC / iBeacon id (upper case), IRK hex, "mmmm:data" (lower case)
+
+    @classmethod
+    def parse(cls, kind: str, value: str) -> Target | None:
+        """Validated and normalised target, None if not valid."""
+        value = str(value).strip()
+        if kind == KIND_ADDRESS:
+            value = value.upper().replace("-", ":")
+            return cls(kind, value) if _MAC.match(value) else None
+        if kind == KIND_IBEACON:
+            value = value.upper()
+            return cls(kind, value) if _IBEACON.match(value) else None
+        if kind == KIND_IRK:
+            irk = normalize_irk(value)
+            return cls(kind, irk) if irk else None
+        if kind == KIND_PATTERN:
+            value = value.lower()
+            return cls(kind, value) if _PATTERN.match(value) else None
+        return None
+
+    @classmethod
+    def from_tracker(cls, tracker: dict[str, Any]) -> Target | None:
+        """Target of a tracked device in the options (also the 2.6 'pattern')."""
+        if isinstance(target := tracker.get("target"), dict):
+            return cls.parse(str(target.get("kind")), str(target.get("value", "")))
+        if isinstance(pattern := tracker.get("pattern"), dict):
+            try:
+                return cls.parse(
+                    KIND_PATTERN, f"{int(pattern['manufacturer_id']):04x}:{pattern['data']}"
+                )
+            except (KeyError, TypeError, ValueError):
+                return None
+        return None
+
+    def as_dict(self) -> dict[str, str]:
+        return {"kind": self.kind, "value": self.value}
+
+
+class Matcher:
+    """Tells whether an advertisement comes from a target."""
+
+    def __init__(self, target: Target) -> None:
+        self.target = target
+        self._cipher: Any = None
+        # resolved private addresses (an RPA lives ~15 minutes)
+        self._resolved: OrderedDict[str, bool] = OrderedDict()
+        if target.kind == KIND_PATTERN:
+            mid, data = _PATTERN.match(target.value).groups()  # type: ignore[union-attr]
+            self._manufacturer_id, self._data = int(mid, 16), bytes.fromhex(data)
+        elif target.kind == KIND_IRK:
+            self._cipher = _cipher_for_irk(bytes.fromhex(target.value))
+
+    def matches(self, address: str, manufacturer_data: dict[int, bytes]) -> bool:
+        kind = self.target.kind
+        if kind == KIND_ADDRESS:
+            return address.upper() == self.target.value
+        if kind == KIND_IBEACON:
+            beacon = ibeacon_id(manufacturer_data)
+            return beacon is not None and beacon[0] == self.target.value
+        if kind == KIND_PATTERN:
+            return manufacturer_data.get(self._manufacturer_id) == self._data
+        if kind == KIND_IRK:
+            if self._cipher is None or not is_private_address(address):
+                return False
+            if (known := self._resolved.get(address)) is not None:
+                return known
+            resolved = _resolve(self._cipher, address)
+            self._resolved[address] = resolved
+            if len(self._resolved) > 2000:
+                self._resolved.popitem(last=False)
+            return resolved
+        return False
+
+
+def _cipher_for_irk(irk: bytes) -> Any:
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        from bluetooth_data_tools import get_cipher_for_irk
+    except ImportError:  # pragma: no cover - part of Home Assistant's bluetooth
+        return None
+    return get_cipher_for_irk(irk)
+
+
+def _resolve(cipher: Any, address: str) -> bool:
+    # pylint: disable-next=import-outside-toplevel
+    from bluetooth_data_tools import resolve_private_address
+
+    try:
+        return bool(resolve_private_address(cipher, address))
+    except (ValueError, binascii.Error):
+        return False
+
+
+# ---------------------------------------------------------------------------
+# From RSSI to distance
+# ---------------------------------------------------------------------------
+
+
+def rssi_to_metres(rssi: float, ref_power: float, attenuation: float) -> float:
+    """Log-distance model (the same as Bermuda's)."""
+    return 10 ** ((ref_power - rssi) / (10 * attenuation))
+
+
+class RssiWindow:
+    """Recent RSSI samples of each scanner."""
+
+    def __init__(self) -> None:
+        self._samples: dict[str, deque[tuple[float, float]]] = {}
+
+    def add(self, source: str, rssi: float, when: float) -> None:
+        samples = self._samples.setdefault(source, deque())
+        samples.append((when, rssi))
+        while samples and when - samples[0][0] > WINDOW_SECONDS:
+            samples.popleft()
+
+    def medians(self, now: float) -> dict[str, float]:
+        """Median RSSI of the scanners heard in the last STALE_SECONDS."""
+        result: dict[str, float] = {}
+        for source in list(self._samples):
+            samples = self._samples[source]
+            if not samples or now - samples[-1][0] > STALE_SECONDS:
+                del self._samples[source]
+                continue
+            recent = [r for t, r in samples if now - t <= WINDOW_SECONDS]
+            result[source] = statistics.median(recent) if recent else samples[-1][1]
+        return result
+
+
+# ---------------------------------------------------------------------------
+# Names of the proxies
+# ---------------------------------------------------------------------------
+
+
+def bermuda_proxy_names(hass: HomeAssistant) -> dict[str, str]:
+    """Proxy key of each scanner address, from Bermuda's distance sensors.
+
+    Only to keep maps recorded with Bermuda: the unique id of "Distance to
+    <scanner>" ends with the scanner address, the proxy key is the end of the
+    entity id.
+    """
+    names: dict[str, str] = {}
+    for entity in er.async_get(hass).entities.values():
+        if entity.platform != "bermuda" or DISTANCE_TO_MARKER not in entity.entity_id:
+            continue
+        if "unfiltered" in entity.entity_id:
+            continue
+        if match := _RANGE_UNIQUE_ID.search(entity.unique_id or ""):
+            names.setdefault(match.group(1).lower(), proxy_key(entity.entity_id))
+    return names
+
+
+class ProxyNames:
+    """Name (map key) of each scanner, cached for a minute."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._cache: dict[str, str] = {}
+        self._bermuda: dict[str, str] = {}
+        self._at = -1e9
+
+    def name(self, source: str) -> str:
+        now = time.monotonic()
+        if now - self._at > 60:
+            self._cache.clear()
+            self._bermuda = bermuda_proxy_names(self.hass)
+            self._at = now
+        if (name := self._cache.get(source)) is None:
+            name = self._cache[source] = self._lookup(source)
+        return name
+
+    def _lookup(self, source: str) -> str:
+        registry = dr.async_get(self.hass)
+        device = None
+        for kind in (dr.CONNECTION_BLUETOOTH, dr.CONNECTION_NETWORK_MAC):
+            for value in (source.upper(), source.lower()):
+                if device := registry.async_get_device(connections={(kind, value)}):
+                    break
+            if device:
+                break
+        addresses = {source.lower()}
+        if device is not None:
+            addresses.update(value.lower() for _, value in device.connections)
+        for address in addresses:
+            if address in self._bermuda:
+                return self._bermuda[address]
+        if device is not None and (device.name_by_user or device.name):
+            return slugify(device.name_by_user or device.name)
+        name = _scanner_name(self.hass, source) or source
+        return slugify(_NAME_SUFFIX.sub("", name)) or source.lower()
+
+
+# ---------------------------------------------------------------------------
+# Home Assistant Bluetooth (imported lazily: it needs the bluetooth stack)
+# ---------------------------------------------------------------------------
+
+
+def _register(hass: HomeAssistant, handler: Callable[[Any, Any], None]) -> CALLBACK_TYPE:
+    """Every advertisement heard by any scanner."""
+    # pylint: disable-next=import-outside-toplevel
+    from homeassistant.components import bluetooth
+
+    return bluetooth.async_register_callback(
+        hass,
+        handler,
+        bluetooth.BluetoothCallbackMatcher(connectable=False),
+        bluetooth.BluetoothScanningMode.PASSIVE,
+    )
+
+
+def _scanner_samples(hass: HomeAssistant, address: str) -> list[tuple[str, float, float]]:
+    """(scanner, RSSI, time) of the last advertisement of `address` per scanner."""
+    # pylint: disable-next=import-outside-toplevel
+    from homeassistant.components import bluetooth
+
+    now = time.monotonic()
+    result = []
+    for device in bluetooth.async_scanner_devices_by_address(hass, address, connectable=False):
+        previous = getattr(device.scanner, "_previous_service_info", None)
+        info = previous.get(address) if isinstance(previous, dict) else None
+        when = float(getattr(info, "time", now) or now)
+        result.append((device.scanner.source, float(device.advertisement.rssi), when))
+    return result
+
+
+def _scanner_name(hass: HomeAssistant, source: str) -> str | None:
+    # pylint: disable-next=import-outside-toplevel
+    from homeassistant.components import bluetooth
+
+    scanner = bluetooth.async_scanner_by_source(hass, source)
+    return getattr(scanner, "name", None) if scanner is not None else None
+
+
+# ---------------------------------------------------------------------------
+# Trackers
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class DistanceSettings:
+    ref_power: float = DEFAULT_REF_POWER
+    attenuation: float = DEFAULT_ATTENUATION
+
+
+class TargetTracker:
+    """Distances from each proxy to one tracked device."""
+
+    def __init__(
+        self,
+        hub: Hub,
+        target: Target,
+        on_distances: Callable[[dict[str, float]], None],
+    ) -> None:
+        self.hub = hub
+        self.matcher = Matcher(target)
+        self._on_distances = on_distances
+        self._window = RssiWindow()
+        self._addresses: dict[str, float] = {}  # address -> last heard
+        self._last: dict[tuple[str, str], float] = {}  # (scanner, address) -> sample time
+        self.last_address: str | None = None
+
+    @property
+    def target(self) -> Target:
+        return self.matcher.target
+
+    def advertisement(self, address: str, now: float) -> None:
+        self._addresses[address] = now
+        self.last_address = address
+        self._sample(address)
+        self.publish(now)
+
+    def refresh(self, now: float) -> None:
+        for address, heard in list(self._addresses.items()):
+            if now - heard > STALE_SECONDS:
+                del self._addresses[address]
+                self._last = {k: v for k, v in self._last.items() if k[1] != address}
+            else:
+                self._sample(address)
+        self.publish(now)
+
+    def _sample(self, address: str) -> None:
+        for source, rssi, when in _scanner_samples(self.hub.hass, address):
+            if when <= self._last.get((source, address), float("-inf")):
+                continue  # this scanner has not heard it again
+            self._last[(source, address)] = when
+            self._window.add(source, rssi, when)
+
+    def publish(self, now: float) -> None:
+        settings = self.hub.settings
+        distances: dict[str, float] = {}
+        for source, rssi in self._window.medians(now).items():
+            name = self.hub.names.name(source)
+            distance = round(rssi_to_metres(rssi, settings.ref_power, settings.attenuation), 2)
+            if name not in distances or distance < distances[name]:
+                distances[name] = distance
+        self._on_distances(distances)
+
+
+class Hub:
+    """Listens to every advertisement once and feeds the trackers."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self.settings = DistanceSettings()
+        self.names = ProxyNames(hass)
+        self._trackers: list[TargetTracker] = []
+        self._unsubs: list[CALLBACK_TYPE] = []
+
+    @callback
+    def async_add(
+        self, target: Target, on_distances: Callable[[dict[str, float]], None]
+    ) -> CALLBACK_TYPE:
+        tracker = TargetTracker(self, target, on_distances)
+        self._trackers.append(tracker)
+        self._async_start()
+
+        @callback
+        def remove() -> None:
+            if tracker in self._trackers:
+                self._trackers.remove(tracker)
+            if not self._trackers:
+                self._async_stop()
+
+        return remove
+
+    @callback
+    def _async_start(self) -> None:
+        if self._unsubs or "bluetooth" not in self.hass.config.components:
+            return
+        self._unsubs.append(_register(self.hass, self._advertisement))
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._refresh, timedelta(seconds=REFRESH_SECONDS)
+            )
+        )
+
+    @callback
+    def _async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+
+    @callback
+    def _advertisement(self, service_info: Any, _change: Any) -> None:
+        address = service_info.address
+        manufacturer_data = service_info.manufacturer_data
+        now = time.monotonic()
+        for tracker in self._trackers:
+            if tracker.matcher.matches(address, manufacturer_data):
+                tracker.advertisement(address, now)
+
+    @callback
+    def _refresh(self, _now: Any = None) -> None:
+        now = time.monotonic()
+        for tracker in list(self._trackers):
+            tracker.refresh(now)
+
+
+def get_hub(hass: HomeAssistant) -> Hub:
+    """The engine shared by every position sensor."""
+    # pylint: disable-next=import-outside-toplevel
+    from .const import DOMAIN
+
+    data = hass.data.setdefault(DOMAIN, {})
+    if (hub := data.get("hub")) is None:
+        hub = data["hub"] = Hub(hass)
+    return hub

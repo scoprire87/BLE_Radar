@@ -34,14 +34,18 @@
                             "map_scale": "Scala predefinita (unità per metro)",
                             "max_distance": "Distanza massima",
                             "top_k": "Vertici più vicini (k)",
-                            "min_common_proxies": "Proxy in comune minimi"
+                            "min_common_proxies": "Proxy in comune minimi",
+                            "ref_power": "Segnale a 1 metro",
+                            "attenuation": "Attenuazione"
                         },
                         "data_description": {
                             "trilateration": "Stima la posizione dei proxy dai vertici con coordinate e la usa per affinare x/y insieme al fingerprint.",
                             "map_scale": "Usata solo per i punti senza piano o per i piani senza scala impostata nella pagina laterale.",
                             "max_distance": "Le distanze pari o superiori vengono ignorate; un proxy non visto è considerato a questa distanza.",
                             "top_k": "Numero di vertici più simili usati per scegliere la stanza e calcolare le coordinate.",
-                            "min_common_proxies": "Proxy che misura attuale e vertice devono avere in comune perché il vertice sia considerato."
+                            "min_common_proxies": "Proxy che misura attuale e vertice devono avere in comune perché il vertice sia considerato.",
+                            "ref_power": "Intensità del segnale (RSSI) ricevuta a 1 m da un proxy; BLE Radar la usa per trasformare il segnale in distanza. Abbassala se i dispositivi sembrano più vicini di quanto sono.",
+                            "attenuation": "Quanto velocemente il segnale cala con la distanza in casa (2 spazio aperto, 3 casa, 4 molti muri)."
                         }
                     }
                 },

@@ -12,8 +12,8 @@
     <text x="85" y="166">Shelly, ESPHome</text>
 
     <rect x="185" y="115" width="130" height="70" rx="10" fill="#e1f5fe" stroke="#0277bd"/>
-    <text x="250" y="145" font-weight="bold">Bermuda</text>
-    <text x="250" y="166">distanze in metri</text>
+    <text x="250" y="145" font-weight="bold">Bluetooth HA</text>
+    <text x="250" y="166">segnale di ogni proxy</text>
 
     <rect x="350" y="20" width="350" height="260" rx="12" fill="#f5f7fa" stroke="#9aa5b1" stroke-dasharray="6 4"/>
     <text x="525" y="44" font-weight="bold" fill="#52606d">BLE Radar</text>

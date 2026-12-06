@@ -1,18 +1,14 @@
-"""Find nearby Bluetooth devices to track with Bermuda.
-
-Three kinds of devices can be tracked:
+"""Find nearby Bluetooth devices that BLE Radar can track.
 
 * **iBeacon**: a fixed identifier (UUID, major, minor), for example the
-  *BLE Transmitter* sensor of the Home Assistant Android app, or a tag.
-  Bermuda tracks it as ``<uuid>_<major>_<minor>`` whatever MAC it uses.
+  *BLE Transmitter* sensor of the Home Assistant Android app, or a tag,
+  whatever MAC it uses (``<uuid>_<major>_<minor>``).
 * **Fixed address**: devices that keep the same MAC (many tags, watches,
-  bands, some earbuds while their case is open).
-
-The user adds iBeacons and addresses in Bermuda's own options (BLE Radar only
-shows what to add); phones by IRK go through Private BLE Device's config flow.
+  bands).
+* **Manufacturer data**: devices with a changing address that always send the
+  same manufacturer data (some earbuds).
 * **Phones with a private address** (iPhone, most Android phones) change MAC
-  every few minutes: they can only be followed with their IRK, through the
-  Private BLE Device integration, which Bermuda picks up by itself.
+  every few minutes: they can only be followed with their IRK.
 """
 from __future__ import annotations
 
@@ -23,13 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-
-BERMUDA_DOMAIN = "bermuda"
-BERMUDA_DEVICES = "configured_devices"
-PRIVATE_BLE_DOMAIN = "private_ble_device"
 
 APPLE = 0x004C
 # Seconds since the last advertisement for a device to be "nearby"
@@ -178,30 +168,13 @@ def classify(
 # ---------------------------------------------------------------------------
 
 
-def bermuda_entry(hass: HomeAssistant):
-    """The loaded Bermuda config entry, if any."""
-    return next(
-        (
-            e
-            for e in hass.config_entries.async_entries(BERMUDA_DOMAIN)
-            if e.state is ConfigEntryState.LOADED
-        ),
-        None,
-    )
+def nearby(hass: HomeAssistant, tracked: set[str]) -> dict[str, Any]:
+    """Nearby devices heard by Home Assistant's Bluetooth scanners.
 
-
-def bermuda_tracked(hass: HomeAssistant) -> set[str]:
-    entry = bermuda_entry(hass)
-    if entry is None:
-        return set()
-    return {str(a).upper() for a in entry.options.get(BERMUDA_DEVICES) or []}
-
-
-def nearby(hass: HomeAssistant) -> dict[str, Any]:
-    """Nearby devices heard by Home Assistant's Bluetooth scanners."""
+    `tracked`: target values already followed by BLE Radar.
+    """
     result: dict[str, Any] = {
         "bluetooth": "bluetooth" in hass.config.components,
-        "bermuda": bermuda_entry(hass) is not None,
         "devices": [],
         "private": 0,
     }
@@ -218,22 +191,8 @@ def nearby(hass: HomeAssistant) -> dict[str, Any]:
         )
         for info in _service_infos(hass)
     ]
-    result.update(classify(adverts, bermuda_tracked(hass), ble_radar_patterns(hass)))
+    result.update(classify(adverts, tracked, tracked))
     return result
-
-
-def ble_radar_patterns(hass: HomeAssistant) -> set[str]:
-    """Manufacturer data already tracked by BLE Radar."""
-    found: set[str] = set()
-    for entry in hass.config_entries.async_entries("ble_fingerprint"):
-        for tracker in entry.options.get("trackers") or []:
-            pattern = tracker.get("pattern") if isinstance(tracker, dict) else None
-            if pattern:
-                try:
-                    found.add(pattern_id(int(pattern["manufacturer_id"]), bytes.fromhex(pattern["data"])))
-                except (KeyError, TypeError, ValueError):
-                    continue
-    return found
 
 
 def _service_infos(hass: HomeAssistant) -> list[Any]:
@@ -242,14 +201,6 @@ def _service_infos(hass: HomeAssistant) -> list[Any]:
     from homeassistant.components import bluetooth
 
     return list(bluetooth.async_discovered_service_info(hass, connectable=False))
-
-
-class TrackError(Exception):
-    """Cannot start tracking; ``code`` is shown translated by the page."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
 
 
 def normalize_irk(irk: str) -> str | None:
@@ -268,23 +219,3 @@ def normalize_irk(irk: str) -> str | None:
         except binascii.Error:
             return None
     return raw.hex() if len(raw) == 16 else None
-
-
-async def private_ble_add(hass: HomeAssistant, irk: str) -> str:
-    """Create a Private BLE Device entry for the IRK; returns its title.
-
-    Bermuda tracks Private BLE Devices by itself.
-    """
-    if (key := normalize_irk(irk)) is None:
-        raise TrackError("irk_not_valid")
-    result = await hass.config_entries.flow.async_init(
-        PRIVATE_BLE_DOMAIN, context={"source": SOURCE_USER}, data={"irk": key}
-    )
-    if result["type"] == FlowResultType.CREATE_ENTRY:
-        return result["title"]
-    if result["type"] == FlowResultType.ABORT:
-        raise TrackError(result["reason"])
-    # form shown again: an error on the IRK (not valid / not seen nearby)
-    hass.config_entries.flow.async_abort(result["flow_id"])
-    errors = result.get("errors") or {}
-    raise TrackError(next(iter(errors.values()), "unknown"))

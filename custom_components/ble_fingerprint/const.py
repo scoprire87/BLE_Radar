@@ -6,8 +6,8 @@ DOMAIN = "ble_fingerprint"
 CONF_NAME = "name"
 CONF_DEVICE = "device_id"
 CONF_SENSORS = "sensors"
-# manufacturer data of a device with a changing address: {manufacturer_id, data}
-CONF_PATTERN = "pattern"
+# device followed by BLE Radar's own engine: {"kind", "value"} (see tracking.py)
+CONF_TARGET = "target"
 # keep showing the last known position when the device is no longer heard
 CONF_KEEP_LAST = "keep_last"
 
@@ -36,6 +36,11 @@ CONF_UNKNOWN_TIMEOUT = "unknown_timeout"
 CONF_SMOOTHING = "smoothing"
 CONF_TRILATERATION = "trilateration"
 CONF_MAP_SCALE = "map_scale"
+# log-distance model of BLE Radar's engine
+CONF_REF_POWER = "ref_power"
+CONF_ATTENUATION = "attenuation"
+DEFAULT_REF_POWER = -55.0
+DEFAULT_ATTENUATION = 3.0
 # sezione comprimibile delle opzioni avanzate
 SECTION_ADVANCED = "advanced"
 

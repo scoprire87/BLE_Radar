@@ -34,7 +34,6 @@ from .const import (
     CONF_MAX_DISTANCE,
     CONF_MIN_COMMON_PROXIES,
     CONF_NAME,
-    CONF_PATTERN,
     CONF_SENSORS,
     CONF_SMOOTHING,
     CONF_TOP_K,
@@ -66,7 +65,7 @@ from .fingerprint import (
     score_vertices,
     vertices_by_floor,
 )
-from .pattern import Pattern, PatternTracker
+from .tracking import Target, get_hub
 from .geometry import (
     PositionFilter,
     ProxyEstimate,
@@ -141,11 +140,11 @@ async def async_setup_entry(
     for tracker in get_trackers(entry):
         device_id = tracker.get(CONF_DEVICE)
         name = tracker.get(CONF_NAME) or DEFAULT_NAME
-        pattern = Pattern.from_config(tracker.get(CONF_PATTERN) or {})
+        target = Target.from_tracker(tracker)
         proxy_sensors = async_resolve_proxy_sensors(
             hass, device_id, tracker.get(CONF_SENSORS)
         )
-        if not proxy_sensors and pattern is None:
+        if not proxy_sensors and target is None:
             _LOGGER.warning(
                 "%s: no distance sensor found, the position will stay unknown",
                 name,
@@ -175,7 +174,7 @@ async def async_setup_entry(
                 ),
                 map_scale=float(config.get(CONF_MAP_SCALE, DEFAULT_MAP_SCALE) or 1.0),
                 device_info=_device_info(hass, tracker[TRACKER_ID], name, device_id),
-                pattern=pattern,
+                target=target,
                 keep_last=bool(tracker.get(CONF_KEEP_LAST)),
             )
         )
@@ -246,20 +245,19 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
         trilateration: bool = DEFAULT_TRILATERATION,
         map_scale: float = DEFAULT_MAP_SCALE,
         device_info: DeviceInfo | None = None,
-        pattern: Pattern | None = None,
+        target: Target | None = None,
         keep_last: bool = False,
     ) -> None:
         self._tracker_id = tracker_id
-        # devices recognised by their manufacturer data: distances computed
-        # by BLE Radar from the scanners, not read from sensors
-        self._pattern = pattern
-        self._pattern_tracker: PatternTracker | None = None
+        # devices followed by BLE Radar's own engine (address, iBeacon, IRK,
+        # manufacturer data): distances computed from the scanners
+        self._target = target
         self._keep_last = keep_last
         self._attr_name = name
         self._attr_unique_id = unique_id
         self._proxy_sensors = proxy_sensors
         self._known_proxies: set[str] | None = (
-            None if pattern is not None
+            None if target is not None
             else {proxy_key(entity_id) for entity_id in proxy_sensors}
         )
 
@@ -290,7 +288,7 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
 
         self._attr_native_value = UNKNOWN_ROOM
         self._attr_extra_state_attributes = _empty_attributes()
-        if not self._proxy_sensors and pattern is None:
+        if not self._proxy_sensors and target is None:
             self._attr_extra_state_attributes["status"] = "no_sensors"
         # distanze valide attuali, per entity_id del sensore
         self._current_distances: dict[str, float] = {}
@@ -443,12 +441,10 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
                 for key in ("friendly_name", "icon"):
                     self._attr_extra_state_attributes.pop(key, None)
 
-        if self._pattern is not None:
-            self._pattern_tracker = PatternTracker(
-                self.hass, self._pattern, self._async_pattern_distances
+        if self._target is not None:
+            self.async_on_remove(
+                get_hub(self.hass).async_add(self._target, self._async_engine_distances)
             )
-            self._pattern_tracker.async_start()
-            self.async_on_remove(self._pattern_tracker.async_stop)
 
         self.async_on_remove(self._async_cleanup)
         if self._proxy_sensors:
@@ -490,8 +486,8 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
             self._cancel_unknown_timer = None
 
     @callback
-    def _async_pattern_distances(self, distances: dict[str, float]) -> None:
-        """Distances computed from the advertisements of a pattern device."""
+    def _async_engine_distances(self, distances: dict[str, float]) -> None:
+        """Distances computed by BLE Radar's engine from the advertisements."""
         current = {
             proxy: value
             for proxy, value in distances.items()
