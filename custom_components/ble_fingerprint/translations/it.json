@@ -23,7 +23,7 @@
                 "data_description": {
                     "show_panel": "La pagina «BLE Radar» per la planimetria, le stanze, la calibrazione e i dispositivi.",
                     "confirmation_seconds": "Secondi per cui la nuova stanza deve restare la migliore prima del cambio (0 = immediato).",
-                    "unknown_timeout": "Secondi senza alcun proxy valido prima che la posizione diventi sconosciuta (0 = mai).",
+                    "unknown_timeout": "Secondi senza una corrispondenza prima che la posizione diventi sconosciuta (0 = mai).",
                     "smoothing": "Filtro di Kalman sulle coordinate: meno salti, con un leggero ritardo nei movimenti."
                 },
                 "sections": {
@@ -43,7 +43,7 @@
                             "map_scale": "Usata solo per i punti senza piano o per i piani senza scala impostata nella pagina laterale.",
                             "max_distance": "Le distanze pari o superiori vengono ignorate; un proxy non visto è considerato a questa distanza.",
                             "top_k": "Numero di vertici più simili usati per scegliere la stanza e calcolare le coordinate.",
-                            "min_common_proxies": "Proxy che misura attuale e vertice devono avere in comune perché il vertice sia considerato.",
+                            "min_common_proxies": "Numero minimo di proxy in comune, limitato ai proxy misurabili dal dispositivo per ogni vertice registrato.",
                             "ref_power": "Intensità del segnale (RSSI) ricevuta a 1 m da un proxy; BLE Radar la usa per trasformare il segnale in distanza. Abbassala se i dispositivi sembrano più vicini di quanto sono.",
                             "attenuation": "Quanto velocemente il segnale cala con la distanza in casa (2 spazio aperto, 3 casa, 4 molti muri)."
                         }

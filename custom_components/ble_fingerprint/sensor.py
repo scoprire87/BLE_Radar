@@ -533,18 +533,10 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
     def _calculate_position(self) -> None:
         current = self.current_distances
 
-        # --- Nessun proxy valido: dopo unknown_timeout la posizione è sconosciuta ---
         if not current:
-            if (
-                self._cancel_unknown_timer is None
-                and self._unknown_timeout > 0
-                and self._attr_native_value != UNKNOWN_ROOM
-            ):
-                self._cancel_unknown_timer = async_call_later(
-                    self.hass, self._unknown_timeout, self._async_set_unknown
-                )
+            if self._proxy_sensors or self._target is not None:
+                self._async_lost_fix("no_distances")
             return
-        self._cancel_unknown()
 
         map_store = self.hass.data.get(DOMAIN, {}).get("map")
         rooms = map_store.rooms if map_store is not None else {}
@@ -563,9 +555,9 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
         )
         estimate = estimate_position(scored, self._top_k)
         if estimate is None:
-            # the proxies heard now are not those of any recorded point
-            self._async_set_status("no_match", len(current))
+            self._async_lost_fix("no_match")
             return
+        self._cancel_unknown()
 
         floor = self._room_floors.get(estimate.room)
         bounds = self._floor_bounds.get(floor)
@@ -701,27 +693,37 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
         self.async_write_ha_state()
 
     @callback
-    def _async_set_unknown(self, _now: datetime) -> None:
-        """Nessun proxy valido per unknown_timeout secondi: posizione sconosciuta."""
-        self._cancel_unknown_timer = None
-        if self._current_distances:
-            return
+    def _async_lost_fix(self, status: str) -> None:
+        """A pending room needs continuous support throughout confirmation."""
         self._cancel_confirmation()
         self._pending_room = None
-        if self._keep_last and self._attr_native_value != UNKNOWN_ROOM:
-            # keep the last known position, marked as old
-            _LOGGER.debug("BLE Radar: no proxy in range, keeping the last position")
-            self._attr_extra_state_attributes = {
-                **(self._attr_extra_state_attributes or _empty_attributes()),
-                "stale": True, "status": "no_distances", "proxies": 0,
-            }
-            self._last_radii = {}
-            self._filter.reset()
-            self.async_write_ha_state()
+        self._async_set_status(status, len(self.current_distances))
+        if (
+            self._cancel_unknown_timer is None
+            and self._unknown_timeout > 0
+            and self._attr_native_value != UNKNOWN_ROOM
+        ):
+            self._cancel_unknown_timer = async_call_later(
+                self.hass, self._unknown_timeout, self._async_set_unknown
+            )
+
+    @callback
+    def _async_set_unknown(self, _now: datetime) -> None:
+        """Expire a position after a continuous interval without a match."""
+        self._cancel_unknown_timer = None
+        attrs = self._attr_extra_state_attributes or _empty_attributes()
+        if attrs.get("status") not in ("no_distances", "no_match"):
             return
-        _LOGGER.debug("BLE Radar: no proxy in range, position unknown")
-        self._attr_native_value = UNKNOWN_ROOM
-        self._attr_extra_state_attributes = _empty_attributes()
+        if self._keep_last and self._attr_native_value != UNKNOWN_ROOM:
+            self._attr_extra_state_attributes = {**attrs, "stale": True}
+        else:
+            self._attr_native_value = UNKNOWN_ROOM
+            self._attr_extra_state_attributes = {
+                **_empty_attributes(),
+                "status": attrs["status"],
+                "proxies": attrs["proxies"],
+                "distances": attrs.get("distances", {}),
+            }
         self._last_radii = {}
         self._filter.reset()
         self.async_write_ha_state()

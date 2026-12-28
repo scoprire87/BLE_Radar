@@ -44,6 +44,14 @@ def test_min_common_and_known_proxies():
     assert score_vertices({}, rooms) == []
 
 
+def test_dropout_does_not_lower_required_overlap():
+    rooms = {"A": {"p": _vertex({"a": 1, "b": 2})}}
+    current = {"a": 1}
+    assert not score_vertices(current, rooms, min_common=2)
+    assert score_vertices(current, rooms, min_common=1)
+    assert score_vertices(current, rooms, known_proxies={"a"}, min_common=2)
+
+
 def test_weighted_vote_and_coords():
     current = {"a": 1.0, "b": 5.0}
     rooms = {

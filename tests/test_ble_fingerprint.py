@@ -547,6 +547,43 @@ async def test_points_outside_their_room(hass, hass_ws_client, tmp_path):
     assert resp["result"]["misplaced_points"] == {}
 
 
+async def test_dropout_cancels_unconfirmed_move_and_expires_last_fix(hass, freezer):
+    await _setup_legacy(hass)
+    for room, distances in (("A", {CUC: 1, SAL: 5}), ("B", {CUC: 5, SAL: 1})):
+        await _call(hass, "save_vertex", {
+            "room": room, "vertex_id": "v", "distances": distances,
+        })
+    await _move(hass, 1, 5)
+    await _wait(hass, freezer, 6)
+    assert hass.states.get(ENTITY).state == "A"
+
+    await _move(hass, 5, 1)
+    await _wait(hass, freezer, 2)
+    await _move(hass, 5, "unavailable")
+    await _wait(hass, freezer, 6)
+    state = hass.states.get(ENTITY)
+    assert state.state == "A"
+    assert state.attributes["status"] == "no_match"
+
+    # A valid match cancels the first expiry timer.
+    await _move(hass, 1, 5)
+    await _wait(hass, freezer, 61)
+    assert hass.states.get(ENTITY).state == "A"
+    assert hass.states.get(ENTITY).attributes["status"] == "ok"
+
+    await _move(hass, 5, "unavailable")
+    await _wait(hass, freezer, 6)
+    await _move(hass, 4.9, "unavailable")
+    await _wait(hass, freezer, 55)
+    state = hass.states.get(ENTITY)
+    assert state.state == "unknown"
+    assert state.attributes["status"] == "no_match"
+    assert state.attributes["proxies"] == 1
+    await _move(hass, 5, 1)
+    await _wait(hass, freezer, 6)
+    assert hass.states.get(ENTITY).state == "B"
+
+
 async def test_status_explains_missing_position(hass, freezer):
     """The position sensor says why it has no position."""
     await _move(hass, 1.0, 5.0)

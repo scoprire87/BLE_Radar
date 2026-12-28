@@ -23,7 +23,7 @@
                 "data_description": {
                     "show_panel": "The “BLE Radar” page for floor plan, rooms, calibration and devices.",
                     "confirmation_seconds": "Seconds the new room must stay the best match before switching (0 = immediate).",
-                    "unknown_timeout": "Seconds without any valid proxy before the position becomes unknown (0 = never).",
+                    "unknown_timeout": "Seconds without a matching fingerprint before the position becomes unknown (0 = never).",
                     "smoothing": "Kalman filter on the coordinates: fewer jumps, with a slight lag when moving."
                 },
                 "sections": {
@@ -43,7 +43,7 @@
                             "map_scale": "Only used for points without a floor or for floors whose scale is not set in the sidebar page.",
                             "max_distance": "Distances at or above this are ignored; an unseen proxy is treated as being at this distance.",
                             "top_k": "Number of most similar recorded points used to pick the room and compute the coordinates.",
-                            "min_common_proxies": "Proxies the current reading and a recorded point must share for the point to be considered.",
+                            "min_common_proxies": "Minimum shared proxies, capped by the proxies the device can measure at each recorded point.",
                             "ref_power": "Signal strength (RSSI) received at 1 m from a proxy; used by BLE Radar to turn the signal into a distance. Lower it if devices look closer than they are.",
                             "attenuation": "How quickly the signal fades with distance indoors (2 open space, 3 home, 4 many walls)."
                         }

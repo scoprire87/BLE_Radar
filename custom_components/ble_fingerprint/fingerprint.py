@@ -68,8 +68,8 @@ def score_vertices(
       viceversa) è un indizio contro quel vertice, non un dato da ignorare.
     - `known_proxies` limita il confronto ai proxy che questo dispositivo può
       effettivamente misurare.
-    - Servono almeno `min_common` proxy in comune (meno se il vertice o la
-      misura ne hanno di meno in totale).
+    - Il minimo è limitato dai proxy misurabili del vertice salvato.
+      La perdita temporanea di un segnale non abbassa la soglia.
     """
     scored: list[ScoredVertex] = []
 
@@ -91,7 +91,7 @@ def score_vertices(
                 continue
 
             common = current.keys() & saved.keys()
-            required = max(1, min(min_common, len(saved), len(current)))
+            required = max(1, min(min_common, len(saved)))
             if len(common) < required:
                 continue
 
