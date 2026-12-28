@@ -561,7 +561,7 @@ class BLEFingerprintSensor(SensorEntity, RestoreEntity):
             max_distance=self._max_distance,
             min_common=self._min_common,
         )
-        estimate = estimate_position(scored, self._top_k)
+        estimate = estimate_position(scored, self._top_k, floors=self._room_floors)
         if estimate is None:
             # the proxies heard now are not those of any recorded point
             self._async_set_status("no_match", len(current))

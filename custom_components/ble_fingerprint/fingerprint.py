@@ -40,6 +40,7 @@ class ScoredVertex:
     dist: float
     x: float | None
     y: float | None
+    floor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ def score_vertices(
                     dist=math.sqrt(squared / len(union)),
                     x=coords.get("x"),
                     y=coords.get("y"),
+                    floor=vertex_floor(data),
                 )
             )
 
@@ -115,11 +117,18 @@ def score_vertices(
     return scored
 
 
-def estimate_position(scored: list[ScoredVertex], top_k: int = 3) -> Estimate | None:
+def estimate_position(
+    scored: list[ScoredVertex],
+    top_k: int = 3,
+    *,
+    floors: dict[str, str | None] | None = None,
+) -> Estimate | None:
     """Stima stanza e coordinate dai `top_k` vertici più simili.
 
     La stanza è scelta con un voto pesato (peso = 1 / scarto) tra i top_k; le
-    coordinate sono la media pesata (IDW) dei top_k che hanno coordinate.
+    coordinate sono espresse in pixel della singola planimetria. Solo i
+    vertici sul piano della stanza vincente partecipano alla media (IDW),
+    e almeno uno deve fornire coordinate per la stanza vincente.
     """
     if not scored:
         return None
@@ -127,22 +136,31 @@ def estimate_position(scored: list[ScoredVertex], top_k: int = 3) -> Estimate | 
     top = scored[: max(1, top_k)]
 
     votes: dict[str, float] = {}
-    sum_weights = sum_x = sum_y = 0.0
-    for vertex in top:
-        weight = 1.0 / (vertex.dist + 0.0001)
+    weights = [1.0 / (vertex.dist + 0.0001) for vertex in top]
+    for vertex, weight in zip(top, weights):
         votes[vertex.room] = votes.get(vertex.room, 0.0) + weight
-        if vertex.x is not None and vertex.y is not None:
-            sum_weights += weight
-            sum_x += vertex.x * weight
-            sum_y += vertex.y * weight
 
     # a parità di voti vince la stanza del vertice più vicino (ordine di `top`)
     best_room = max(votes, key=lambda room: votes[room])
+    floors = floors or {}
+    winner = next(v for v in top if v.room == best_room)
+    floor = floors.get(best_room, winner.floor)
+    has_room_coords = False
+    sum_weights = sum_x = sum_y = 0.0
+    for vertex, weight in zip(top, weights):
+        source = vertex.floor if vertex.floor is not None else floors.get(vertex.room)
+        if source != floor or vertex.x is None or vertex.y is None:
+            continue
+        if vertex.room == best_room:
+            has_room_coords = True
+        sum_weights += weight
+        sum_x += vertex.x * weight
+        sum_y += vertex.y * weight
 
     return Estimate(
         room=best_room,
-        x=round(sum_x / sum_weights, 2) if sum_weights > 0 else None,
-        y=round(sum_y / sum_weights, 2) if sum_weights > 0 else None,
+        x=round(sum_x / sum_weights, 2) if has_room_coords else None,
+        y=round(sum_y / sum_weights, 2) if has_room_coords else None,
         score=round(top[0].dist, 2),
     )
 

@@ -238,6 +238,28 @@ async def test_config_and_options_flow(hass):
     assert entry.options["trackers"] == trackers
 
 
+@pytest.mark.parametrize("other_floor", ["lower", "upper"])
+async def test_room_without_coordinates_does_not_borrow_another_room(hass, freezer, other_floor):
+    await _setup_legacy(hass)
+    zones = hass.data[DOMAIN]["map"].zones
+    zones["A"] = {"floor": "lower", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+    zones["B"] = {"floor": "lower", "polygon": [[10, 0], [20, 0], [20, 10], [10, 10]]}
+    await _call(hass, "save_vertex", {
+        "room": "C", "vertex_id": "v", "floor": other_floor, "x": 15, "y": 5,
+        "distances": {CUC: 2, SAL: 4},
+    })
+    await _call(hass, "save_vertex", {
+        "room": "A", "vertex_id": "v", "distances": {CUC: 1, SAL: 5},
+    })
+    await _move(hass, 1, 5)
+    await _wait(hass, freezer, 6)
+    state = hass.states.get(ENTITY)
+    assert state.attributes["floor"] == "lower"
+    assert state.attributes["fingerprint_room"] == "A"
+    assert state.state == "A"
+    assert state.attributes["x"] is None and state.attributes["y"] is None
+
+
 async def test_websocket_map_editing(hass, hass_ws_client, freezer, tmp_path):
     hass.config.config_dir = str(tmp_path)
     await _move(hass, 1.0, 5.0)

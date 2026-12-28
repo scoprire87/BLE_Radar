@@ -66,3 +66,26 @@ def test_weighted_vote_and_coords():
     assert estimate_position(scored, top_k=3).room == "B"
     assert estimate_position(scored, top_k=1).room == "A"
     assert estimate_position([], 3) is None
+
+
+def test_coordinates_only_use_winning_floor():
+    rooms = {
+        "A": {"a": dict(_vertex({"p": 1}, 0, 2), floor="lower")},
+        "B": {"b": dict(_vertex({"p": 3}, 10, 4), floor="lower")},
+        "C": {"c": dict(_vertex({"p": 4}, 900, 600), floor="upper")},
+    }
+    est = estimate_position(score_vertices({"p": 2}, rooms))
+    assert est.room == "A"
+    assert (est.x, est.y) == (5, 3)
+
+
+def test_drawn_floor_follows_vote_even_when_nearest_point_is_elsewhere():
+    rooms = {
+        "A": {"a": _vertex({"p": 2}, 900, 600)},
+        "B": {"b1": _vertex({"p": 2.5}, 0, 2), "b2": _vertex({"p": 2.5}, 10, 4)},
+    }
+    scored = score_vertices({"p": 1}, rooms)
+    assert scored[0].room == "A"
+    est = estimate_position(scored, floors={"A": "upper", "B": "lower"})
+    assert est.room == "B"
+    assert (est.x, est.y) == (5, 3)
